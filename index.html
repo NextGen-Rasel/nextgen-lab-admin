@@ -1312,12 +1312,66 @@
     .portal-frame.is-mobile .ngl-stats-4 .ngl-stat-cell:nth-child(1), .portal-frame.is-mobile .ngl-stats-4 .ngl-stat-cell:nth-child(2) { border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; }
     .portal-frame.is-mobile .ngl-stat-n { font-size: 24px !important; }
     .portal-frame.is-mobile .ngl-stat-l { font-size: 11.5px !important; }
-    .portal-frame.is-mobile .ngl-pgrid { grid-template-columns: 1fr !important; gap: 10px !important; }
-    .portal-frame.is-mobile .ngl-mrow { padding: 10px 12px !important; gap: 10px !important; min-height: 60px !important; }
-    .portal-frame.is-mobile .ngl-mavatar { width: 38px !important; height: 38px !important; }
-    .portal-frame.is-mobile .ngl-mname { font-size: 14.5px !important; }
-    .portal-frame.is-mobile .ngl-icon-btn { width: 32px !important; height: 32px !important; border-radius: 7px !important; }
+    .portal-frame.is-mobile .ngl-pgrid { grid-template-columns: 1fr !important; gap: 14px !important; }
     .portal-frame.is-mobile .ngl-pub-row { flex-direction: column !important; align-items: flex-start !important; gap: 11px !important; padding: 16px !important; }
+
+    /* Skill Chips & Common Skill Bank UI inside Admin Editor */
+    .skill-row-box {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .skill-chips-live {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 5px;
+    }
+    .sk-chip-edit {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--gold-100);
+      border: 1px solid var(--gold-200);
+      color: var(--teal-800);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2.5px 8px;
+      border-radius: 6px;
+    }
+    .sk-chip-rm {
+      border: none;
+      background: transparent;
+      color: var(--danger);
+      font-size: 13px;
+      font-weight: 800;
+      line-height: 1;
+      padding: 0 1px;
+      cursor: pointer;
+    }
+    .sk-bank-bar {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sk-bank-add {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 260px;
+      max-width: 420px;
+    }
     .portal-frame.is-mobile .ngl-pub-yr { flex: 0 0 auto !important; font-size: 13px !important; padding: 5px 12px !important; border-radius: 7px !important; }
     .portal-frame.is-mobile .ngl-lh-hero { padding: 22px 18px !important; gap: 20px !important; justify-content: center !important; text-align: center !important; }
     .portal-frame.is-mobile .ngl-lh-pwrap { flex: 0 0 176px !important; margin: 0 auto !important; }
@@ -2154,6 +2208,31 @@
         mapsBtnText: "Open in Google Maps \u2197",
         emailBtnText: "Send an Email"
       },
+      skillLibrary: [
+        "CAD Design",
+        "IoT & Sensors",
+        "AI Model Development",
+        "Mechanical Design",
+        "Software Development",
+        "Web Development",
+        "Remote Sensing",
+        "ArcGIS / QGIS",
+        "Data Analysis",
+        "Microcontroller Programming",
+        "Machine Learning",
+        "Deep Learning",
+        "PCB Design",
+        "SolidWorks",
+        "AutoCAD",
+        "Python",
+        "MATLAB",
+        "Smart Irrigation",
+        "Solar PV",
+        "Debate",
+        "Writing",
+        "Playing",
+        "Singing"
+      ],
       customPages: []
     };
     /*__NGL_STATE_END__*/
@@ -2412,11 +2491,7 @@
           ".ngl-stats-4 .ngl-stat-cell:nth-child(2){border-right:none!important}" +
           ".ngl-stats-4 .ngl-stat-cell:nth-child(1),.ngl-stats-4 .ngl-stat-cell:nth-child(2){border-bottom:1px solid rgba(255,255,255,.1);padding-bottom:10px}" +
           ".ngl-stat-n{font-size:24px!important}.ngl-stat-l{font-size:11.5px!important}" +
-          ".ngl-pgrid{grid-template-columns:1fr!important;gap:10px!important}" +
-          ".ngl-mrow{padding:10px 12px!important;gap:10px!important;min-height:60px!important}" +
-          ".ngl-mavatar{width:38px!important;height:38px!important}" +
-          ".ngl-mname{font-size:14.5px!important}" +
-          ".ngl-icon-btn{width:32px!important;height:32px!important;border-radius:7px!important}" +
+          ".ngl-pgrid{grid-template-columns:1fr!important;gap:14px!important}" +
           ".ngl-pub-row{flex-direction:column!important;align-items:flex-start!important;gap:11px!important;padding:16px!important}" +
           ".ngl-pub-yr{flex:0 0 auto!important;font-size:13px!important;padding:5px 12px!important;border-radius:7px!important}" +
           ".ngl-lh-hero{padding:22px 18px!important;gap:20px!important;justify-content:center!important;text-align:center!important}" +
@@ -2428,10 +2503,48 @@
         "}" +
       "</style>";
 
-    var SVG_DEFAULT_USER = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
-    var SVG_RG_MARK = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="16.2" text-anchor="middle" font-family="Georgia,\'Times New Roman\',serif" font-size="13" font-weight="700" fill="currentColor" letter-spacing="-0.4">RG</text></svg>';
-    var SVG_SCHOLAR_MARK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"></path><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"></path></svg>';
+    var PERSON_CARD_STYLE =
+      "<style>" +
+        ".ngl-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(248px,100%),1fr));gap:18px;margin:0 0 30px}" +
+        ".ngl-mcard{background:#FFFFFF;border:1px solid #E1E2D4;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;box-shadow:0 2px 6px rgba(7,61,61,.04),0 10px 20px -6px rgba(7,61,61,.06);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}" +
+        ".ngl-mcard:hover{transform:translateY(-3px);border-color:#C5A358!important;box-shadow:0 14px 26px -6px rgba(7,61,61,.13)}" +
+        ".ngl-mban{height:48px;background:linear-gradient(135deg,#063131 0%,#0B4A48 100%);border-bottom:2.5px solid #C5A358;position:relative;display:flex;justify-content:flex-end;align-items:center;padding:0 10px}" +
+        ".ngl-mmail{width:28px;height:28px;border-radius:7px;background:rgba(255,255,255,.12);border:1px solid rgba(230,201,129,.28);color:#E6C981!important;display:inline-flex;align-items:center;justify-content:center;text-decoration:none!important;transition:all .16s ease;position:relative;z-index:2}" +
+        ".ngl-mmail:hover{background:#E6C981!important;border-color:#E6C981!important;color:#052B2B!important}" +
+        ".ngl-mbody{padding:0 15px 16px;text-align:center;margin-top:-38px;flex:1;display:flex;flex-direction:column;align-items:center}" +
+        ".ngl-mmono{width:82px;height:82px;border-radius:50%;border:3px solid #FFFFFF;box-shadow:0 0 0 1.5px #C5A358,0 6px 14px rgba(7,61,61,.12);margin:0 auto 11px;background:linear-gradient(135deg,#F6F3E8 0%,#E7DFC6 100%);color:#073D3D;font-family:var(--font-primary,'Nexa','Helvetica Now Text',Arial,sans-serif);font-size:22px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;position:relative;z-index:1;flex-shrink:0}" +
+        ".ngl-mname{font-size:15.5px;font-weight:800;color:#073D3D;line-height:1.32;overflow-wrap:break-word;word-break:break-word}" +
+        ".ngl-mskills{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;margin-top:9px}" +
+        ".ngl-mskill{display:inline-block;background:#F6F3E8;border:1px solid #E3DAC2;color:#073D3D;font-size:11px;font-weight:600;line-height:1.3;padding:3px 8.5px;border-radius:6px}" +
+        ".ngl-mfoot{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #EFEFE6;background:#FAF9F4}" +
+        ".ngl-mfoot.one{grid-template-columns:1fr}" +
+        ".ngl-mfbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 8px;font-size:12.5px;font-weight:700;color:#073D3D!important;text-decoration:none!important;transition:background .16s ease,color .16s ease}" +
+        ".ngl-mfbtn+.ngl-mfbtn{border-left:1px solid #EFEFE6}" +
+        ".ngl-mfbtn:hover{background:#073D3D!important;color:#E6C981!important}" +
+        ".ngl-ico-rg,.ngl-ico-gs{width:18px;height:18px;border-radius:50%;background-size:cover;background-position:center;background-repeat:no-repeat;display:inline-block;flex-shrink:0;transition:transform .15s ease}" +
+        ".ngl-ico-rg{background-image:url('data:image/png;base64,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')}" +
+        ".ngl-ico-gs{background-image:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAsCAYAAAAehFoBAAAABmJLR0QA/wD/AP+gvaeTAAAJnElEQVRYhbWZe1RU9RbHv/uceTIMD2EEBCEUQfBZWGGppeazyDJhtaxusa6ZhdW1rlDX1bqzbqtaPrq2utFDTa2bpniNvLXqInhRrgoueqk8hPARIAqDDxhnGIaZs+8fA0cGYR5o37/m/M7ev9/n7LN/+/f7nSHcpJiZNuatTKluMo8/3WJOutBuM1jsDp0kMbQapSUqSN0ab9DVpcSFVOZm51UTgW9mPBqKU0mJUbGvtHFeQUXj0tYO2xwABvbCQSAwuDVUpyp6MHXEzrkT0wszMzOdvyvw8cL1ute+PvbswarWVxkc4+9g1wclAGhMjQ/dkLvk9i3p6Uar774+6pncp9Lzy3/7gBmxAOAtor4NTgDQPHdS1Ov7/rH7c998vKioKDd4Rd4vm5svd2bcCsjBFKJT7dr6xPTnFj5p7PBk5xH4420vjcn5/Pj33U4e/XvCukAIAlHdaw8mLXwjZ9Ppwe0G0bq8Fyb/dXdlIYOH/z6IgwHRxex5ifM2rNlyYuD7A+iT7atHr9p27DAzIn2NrCFIg3iDbkiQksT48ewVSMwgAghkyl2UNM346uY6r8BFRbnBj71d/qPdKY32ZTACISUmCNtXTMWIUO2QgJ/5qAyFZfWgwEAIRGAwRKK6na+kTVm0aJ25r63Y3/moOfCf7dbuab7CTksy4PPsqTDoNX5VDgKhpcOGAJWIlzcdBWu1MmyPRdj+n1viLafP7u3rJ7g96WtPZfhaDQiER+6MwWcvpCFYq3KDJR+q5bH6Njy8/pBbW98+GIwOW/fj81csfnRA4OOF63X5Zb/93VfY5bMT8P7TqVArRDAY3U7Gmt0nMDHnezzybinKf700KPjusgY8+tZ+mK5aQT0mNIApg3Gouu29/PxVcq7JwLkF5cuZ4XH1IhBEQYBxyQS8sXgciFydEggbvqnB1m+P49K1Lvxw5jKe+OAoDtea3PwlifHmV1VY9VEpWKmEWq30GhwAse8U1C1zAy4pMSoOVZte8RRdAkGjEvFh1hQsm+k+H52ShO0lv4JEUc7DLocTq3f+DLtDku0O17bho69/BtRqiEolFIIAZkBQiPIY/cVgnDpvXp2fnyHKwF+VNs7ztDcgEEJ0SnyRPRUP3jHihsllMnfBfMUMKBRu7Y1tVpRUtcjX0cN63iwRFCJh2/NpIAJ2vXo/pC77oMECMHJPmWKODPzvisalnmCjh2mxd9V0pCWEe+r0BjEY5fXXc1mrEsHMgCRhZFgApsQPAwDcnRCG6IhgSDz4Gy46eXEpACiYmbT3zXhgUGACFk4egdKaVvzv1PWcDNer8ciUGDAYBr0agcGBuGa2Amq1m/8lc5f829btBBEBRBD6zbL+1/0fvMvunMcMUmzMW5lCoOGD5a/EjM3/PX1DGsSG67BoSjQAQBQELLwzFvnF1ZCY5TwmEEJ1Ktnnp7NXwMwQlD5Ntv4anrtu2VihqrFjgrdSNtD9pktWNF/p7N2Y408LkqBUq8B2u5v99GTXVsThZHxcXA8ShAFLmDcxGCfOXR0vnGm9lui/O8AMbDpQD8CV57cZdNjy0gyoRAJLrujOnRiJ2eMiIDHj9V2/oLquGaTT+bSwDKTTLdeSFBfabYYhAYOx9eAZjI7Q46npt7kAJ0ShfG06ik5eRFigCvMnRaHbKWHlth/w7ZF6kE4np4vDKbm9CYdT8hp5U7stXFSPisvstDsnDwUaIByobHFVAgIUIkGlEHFPYjgSo/QQSIDxXyexu7jaDRYAOjodGBOpR0KEHgUV55F/5AxIFDyOxkQ1Co8WXtQ7+NE6E8rq2gAAgkA4uW4BgrWuyXbV2j2wLwPPf/oDtCoRtm4nxJ6J6Gk+sSRB0KlV124Gui88gyFJDIvNKbe9mTERk1JiwJ2dcuXoa2+1OyAxy9eepFKIHUKEXmPyaOWHemFe2Foht4XqVCh4ZToWpI2CZLF6XBy8yaDXtCnihwfUVpwdOqRAhHExwbgn0YDk6CBEhmgQpFHK0WIwNCoRm5+9Cy8qRRQcqgX65bOvig0POKVIiQupxLEGvxx7IzlnQiRWpycjOToINrsT3/x0HnvKG9Bm7kKgRonxMcF49M4YjAzTQRQIG/9wB6rPt6P2dAtYF+DXmAAwIW5YFTGDtPdNuwBQhD/AL85PRE56MgiEw7UmZG+rgOmKFYJC4ZaraqWA3IdTsHxWAgDgP8ebkfXuAVBgoF8LCIFarIdKowQi8DCdptjXYk4gpMaHYvVDyQCAyqaryFxbjNbLFhkWuD6pbN1O/G1vJb77pRkAcF/ycEAQwJ2dfi0gSpEKicACACxMjdrpTz5lpMXK0Xn321NghwPUB7a/GIydR86BwdCqFNCHBAKSNKDtQCIQ7k027AB6tpdPzB69n0CNvnYQ13OcJxDqW1yHWm+v19LlAADYnRKutVu8O/QRgxuy7qcDMvDMmUZHanzoBl9fkcXmkH+PHRHk6pQ9Hz5npkSAQKhpagc7nSC12qcqQSDEhwWsy8zc45SBASB3ye1bAHgtFwzGsZ5NOYOx+qFkaPUB4O4bV7TeB0hLCMfy2a5Jt730rGsTL4q+5vC5nIenftp7IQOnpxut8ydFrfLmTSDsLmvA+SuuL6RjovT4bs0DSEuOhNNulyNNIAQHKPHy/CR8kT0VGqWIkuoW7CquhtBTIXz5pjwpPuTlrCyj7XpbP0UumP1lu6X7cW+dJUYFYfOzdyEhQi+3NV22oqqpHXaHE1GhARgfEwy10nXQ/PLob8jZVg5WqX1KXwJBrRR2XD1w8En39n767gtjUMbmkgqJOdEbtEYpYsndsViUGo1JcaEIUF8//TolCWdNFhysbsWOI+dQ29zhV90ViGrWZ46/Kzv7Q7e9zoBdGDc+P2ptQdURwPvHwN48VIqE8CA1dGoFuh0STOYuWLocbpud3rz3ob8LT88adc/Hxu3nbrw/iP781rKJeYV1hQyO9DjCLVQv7OKpI+ftWLvj5EA2g+6YN6zZcuIvD42dJhLVDfVI448IBCLU/HFG3L2DwbrsvGjfvhz98rwfN3XYvE/Em5FGKe54a3HKiv45218+h27Bc4+lH6wxvQ/gtlsF3vPmmibHh64p+2yfT3/KeD5E9dH3n+z95rOVqSljo/UvEaixt9beBGjDyDDtyg+zZo3xFdblOwTl52eIe8oUc4pOXlxqs3fPJQgRPv6xeFEpCvtnJEXsfHoWF/cut/7olsym19/OSjne0DH+11ZL4iVzl6HLIekBQCnAHBakbh1lCKobNzKk8r03ttTc7Fj/B9pI0QedCda6AAAAAElFTkSuQmCC')}" +
+        ".ngl-mfbtn:hover .ngl-ico-rg{background-image:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAsCAYAAAAehFoBAAAABmJLR0QA/wD/AP+gvaeTAAAG/ElEQVRYhcWZaWxU1xXHf+e98Y6hkBgb1+MFilHMYGjF4oUkkNqxiEqtRoK0VP1ASzYlUEjKhzQ1GWJFglJZTdJGTZ18qQREpgEaPgRTWtQmYIdAo1DAxmxe8ZraeB2P37zbDzbD2DNjPzw2/KWR7jv3nLm/ue8uZ+4VQpRSSP2Xb2aIRzlEqUUIcQpiAAT6lEgbihqly8XkFbsui6BCaU8mBXnKaWuKlgLTVJuAfCDOUhy0afB3hANJ9RnlsnGj517bvifglq/3xRh9fc+awqtA0r02NkYNAr/Tw/ggcbmz32qQZeCmit3rPag/AMmTwguuW0rxWkqO8y9WnCcEvn5uz6xww1WqFBtCZxtXHw0Kzy/McnaP5zQucENl8UKlPJ8CC6YULbhqMPWnknOLrgdzCArceNq5zKNRLjB3etiCqkWEAnuW80KgyoDA9aeLF6B5PgcSphUtuNo1jdVJq5w1Yyu0sYbr5/bMEs1TzoODBYgzTY61f743dmyFbawh3HCVqmkYs4NuD8fO1nOpvouIMI1Vi+aydkkCSNBRmT6oD/wZ+ImvcZR345ndG0xRZVMN2+8y2Lj3FDdaenjckYDL7eF0VSt5yxJ578Xs8aARJU/bc944cufZ28MtX++Lcff3lUw1LMDBf9+gurGLgzvXsCJ9eFP87GIL5V81MThkEhGuB41Von7fcKbkuD3nlYFRwEZ//3OEvnsFVHVjFw/FRnphAR51JPCow9I0SUZ6tgDvwsikU6ecNhP1ynTAAvS5DGKj7k6Xyuo2jlTUcfh0LXWtvRPGK9ROVVamw0gPN0VLAaYat3cHBg36Bw0Mj8JtmJimwjBNAMJ0jdioMGbPCA84HpUa/tzRx2dquXCzk2vN3fwiP51fP7N0ImZ7Y9LlfOC4DUANZ11BVd/Wy8t/qqS6sQuPGTg7FIHYqDCeyEzkV087mDcn2ls3KzqMnoEh7/O+n69k0O3B8dIRvjUjfCLYO9oEHNeUQkzIG88zee4MPtmVR+nWXK8tNyOe47uf5J9vreNEcQFvP5dFwuxojlbWUVh8kqtNt72+mWlz+F/vIBVVbV7b0co6FIrM1NmWaE2hQClE6s6+uVg85kUrQR23Xax69RgAv3lmKZvz00fV9w0Msb74JHVtvThSZvO3ouF+6HcZ/Oitf1DX3suq9Djchsm5qx085ojng62rEc1a0miiZ9jENJdY8gZiIm2IDI/HiDD/pSgmKowfPzafvX+9wKX6Thra+7DHxRAdaePI69/naGUdVQ1dRIXb2Jy3kPxliZZhAWzKdNjEJF1ZjNF8vlwP0tBDsRHesstteMvRkTY2rQltAzVFLdIQa39vAHSZGPj8tQ4A5sRGMD/BLxUISaJ4WBOYYTVAm+D1natp53BFHSKw/YeL0XW/3CokKWGmX/IznnxxrzV3U93QhcvtobVrgLNXOzj4rxuYpmJHoSPk1x9MNgUTbzU+EgSForS8htLy0enqE5nz2LY+gyVpc6YU0tu2oltD0W45QO5uZK9tyOSrdwp5/6UcwmzDr/47iTOnDRZACR2aErkymeCHZ0YyMzqcvO9+m60/yADgwxM1fFlj+fffszShWlO6WNo0xsr02aJfWLeIpWlz8JiKHaVf8E23a8ogfWUo/ZKWvGLXZaDVSoBvAjPkMb1lXdco2bKSmAgbzZ0DvPheBe6hez7UmUitKVlF1ZoISuCk1ShzhHrIMEfZU+NjKf7Z9xAZXou3l34x6i2ELKFcBKWNPBywEtPZ5/aWmzsH/OoLs1J4tmARAOX/aWLb+5UMuqesp/cD6AAlP11zs9vGZmBWIM9+l0HZZzfZc+gCrV3DoFeabtPnGqLPZbBg3kyv7+qMeAzD5Py1b7h6q5tPzzcSbtOYHx/rXU0moXp7Q8b23YcO3c0iGiqc2xS8Hci7tXOAj8/UYoyMWxHBpgk2XSMm0samx+f7Je5XGrs4draBmqZuTKXYUbiYxSnWUkk/KXk5OeeNP4LP5nXrnDPaGKKKqT/sC1W1HhePpK11usDnICVxubNfYMeD4wqqX96BhTEnP/Zs52ENPrr/TIElsD852/mJr81vFgwIzwN+Z1oPQFURLl4Ya/QDXpjl7FY21gEt9wUrkBTNHnhq7lqnX2IWcJ1JWeG8IUIBDwJa0SxoBWnZztpA1UEXRnuW8wKmvpr7OzyqTF3Ptefs+m8wh3FX8uTcoutRnqjl3IeJKLA/0sXK1FVFNyfws6aRS5l3gNRQ4caoUVO8njRVlzK+ajhTEoX0bFGonYB9Unh3VY+S33oG1Ye+6+xEmtzFYlmZPnLWtUkJTwLxFkNbEE5gygF74yMnp/1iMZjqKp0ZusJhQrpAnEAsgIIehbRpihpDtIup2UVVobb1fxrelcyLCcEFAAAAAElFTkSuQmCC');transform:scale(1.05)}" +
+        ".ngl-mfbtn:hover .ngl-ico-gs{background-image:url('data:image/png;base64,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');transform:scale(1.05)}" +
+        "@media (max-width:620px){.ngl-pgrid{grid-template-columns:1fr!important;gap:14px!important}}" +
+      "</style>";
+
+    var SVG_MAIL_MINI = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg>';
     var SVG_CALENDAR = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>';
+
+    function smartInitials(name) {
+      var raw = String(name || "").trim().split(/\s+/);
+      var skip = { md: 1, most: 1, mst: 1, dr: 1, prof: 1, engr: 1, a: 1, k: 1, m: 1, h: 1, anm: 1 };
+      var clean = [];
+      raw.forEach(function (t) {
+        var s = t.replace(/[.,()]/g, "");
+        if (s && !skip[s.toLowerCase()]) clean.push(s);
+      });
+      if (!clean.length) clean = raw.map(function (t) { return t.replace(/[.,()]/g, ""); }).filter(Boolean);
+      if (!clean.length) return "NL";
+      if (clean.length === 1) return clean[0].slice(0, 2).toUpperCase();
+      return (clean[0].charAt(0) + clean[clean.length - 1].charAt(0)).toUpperCase();
+    }
 
     function buildIntroCard(eyebrow, heading, introHtml, bottomMargin) {
       return (
@@ -2465,7 +2578,7 @@
       );
     }
 
-    function buildPersonCards(list, autoFallback) {
+    function buildPersonCards(list, autoFallback, showSkills) {
       var clean = activeRows(list, "name");
       if (!clean.length) {
         return '<div style="background:#FAF9F5;border:1px dashed #D5D2C2;border-radius:13px;padding:15px 18px;font-size:15px;color:#566B67;margin:0 0 24px">No members currently listed in this category.</div>';
@@ -2474,29 +2587,50 @@
         var nm = p.name.trim();
         var pUrl = normUrl(p.photo);
         var avatar = pUrl
-          ? '<img class="ngl-mavatar" src="' + esc(pUrl) + '" alt="' + esc(nm) + '" style="width:42px!important;height:42px!important;object-fit:cover!important;margin:0!important;border-radius:50%;border:1.5px solid #C5A358;flex-shrink:0;display:block!important;background:#073D3D" />'
-          : '<span class="ngl-mavatar" aria-hidden="true" style="width:42px!important;height:42px!important;border-radius:50%;background:#073D3D;border:1.5px solid #C5A358;color:#E6C981;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0">' + SVG_DEFAULT_USER + "</span>";
+          ? '<img class="ngl-mavatar" src="' + esc(pUrl) + '" alt="' + esc(nm) + '" style="width:82px!important;height:82px!important;object-fit:cover!important;margin:0 auto 11px!important;border-radius:50%;border:3px solid #FFFFFF;box-shadow:0 0 0 1.5px #C5A358,0 6px 14px rgba(7,61,61,.12);flex-shrink:0;display:block!important;background:#FFFFFF;position:relative;z-index:1" />'
+          : '<span class="ngl-mmono" aria-hidden="true">' + esc(smartInitials(nm)) + "</span>";
+
+        var emRaw = String(p.email || "").trim().replace(/^mailto:/i, "");
+        var mailHtml = emRaw
+          ? '<a class="ngl-mmail" href="mailto:' + esc(emRaw) + '" title="Email ' + esc(nm) + " (" + esc(emRaw) + ')">' + SVG_MAIL_MINI + "</a>"
+          : "";
+
+        var skHtml = "";
+        if (showSkills) {
+          var skArr = splitTags(p.skills);
+          if (skArr.length) {
+            skHtml = '<div class="ngl-mskills">' + skArr.map(function (sk) {
+              return '<span class="ngl-mskill">' + esc(sk) + "</span>";
+            }).join("") + "</div>";
+          }
+        }
 
         var rgRaw = String(p.rgUrl || "").trim();
         var gsRaw = String(p.scholarUrl || "").trim();
         var rgHref = rgRaw.toLowerCase() === "none" ? "" : (normUrl(rgRaw) || (autoFallback !== false ? "https://www.researchgate.net/search/researcher?q=" + encodeURIComponent(nm) : ""));
         var gsHref = gsRaw.toLowerCase() === "none" ? "" : (normUrl(gsRaw) || (autoFallback !== false ? "https://scholar.google.com/citations?view_op=search_authors&mauthors=" + encodeURIComponent(nm) : ""));
 
+        var btnCount = (rgHref ? 1 : 0) + (gsHref ? 1 : 0);
         var linksHtml = "";
-        if (rgHref) linksHtml += '<a class="ngl-icon-btn" href="' + esc(rgHref) + '" target="_blank" rel="noopener noreferrer" title="ResearchGate \u2014 ' + esc(nm) + '">' + SVG_RG_MARK + "</a>";
-        if (gsHref) linksHtml += '<a class="ngl-icon-btn" href="' + esc(gsHref) + '" target="_blank" rel="noopener noreferrer" title="Google Scholar \u2014 ' + esc(nm) + '">' + SVG_SCHOLAR_MARK + "</a>";
+        if (rgHref) linksHtml += '<a class="ngl-mfbtn" href="' + esc(rgHref) + '" target="_blank" rel="noopener noreferrer" title="ResearchGate \u2014 ' + esc(nm) + '"><span class="ngl-ico-rg"></span><span>ResearchGate</span></a>';
+        if (gsHref) linksHtml += '<a class="ngl-mfbtn" href="' + esc(gsHref) + '" target="_blank" rel="noopener noreferrer" title="Google Scholar \u2014 ' + esc(nm) + '"><span class="ngl-ico-gs"></span><span>Scholar</span></a>';
+        var footHtml = linksHtml
+          ? '<div class="ngl-mfoot' + (btnCount === 1 ? " one" : "") + '">' + linksHtml + "</div>"
+          : "";
 
         return (
-          '<div class="ngl-card-left ngl-mrow" style="padding:12px 14px;min-height:68px;display:flex;align-items:center;justify-content:space-between;gap:12px">' +
-            '<div style="display:flex;align-items:center;gap:12px;flex:1 1 0%;min-width:0">' +
+          '<div class="ngl-mcard">' +
+            '<div class="ngl-mban">' + mailHtml + "</div>" +
+            '<div class="ngl-mbody">' +
               avatar +
-              '<div class="ngl-mname" style="flex:1 1 0%;min-width:0;font-size:15.5px;font-weight:700;color:#073D3D;line-height:1.32;overflow-wrap:break-word;word-break:break-word">' + esc(nm) + "</div>" +
+              '<div class="ngl-mname">' + esc(nm) + "</div>" +
+              skHtml +
             "</div>" +
-            (linksHtml ? '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:4px">' + linksHtml + "</div>" : "") +
+            footHtml +
           "</div>"
         );
       }).join("");
-      return '<div class="ngl-pgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px;margin:0 0 28px">' + cards + "</div>";
+      return '<div class="ngl-pgrid">' + cards + "</div>";
     }
 
     var GENERATORS = {
@@ -2619,19 +2753,19 @@
           : "";
 
         return (
-          PORTAL_STYLE +
+          PORTAL_STYLE + PERSON_CARD_STYLE +
           '<div class="ngl-root">' +
             buildIntroCard(s.eyebrow, s.heading, boldMention(s.intro, s.boldLeaderName), s.showStatsBar !== false ? "22px" : "30px") +
             stats +
-            buildSecHead(raTitle, raCount) + buildPersonCards(ra, fb) +
+            buildSecHead(raTitle, raCount) + buildPersonCards(ra, fb, true) +
             '<div style="height:8px"></div>' +
             buildSecHead("M.S. Students", msCount) +
-            buildSubHead("RESEARCH SEMESTER") + buildPersonCards(msRes, fb) +
-            buildSubHead("READING SEMESTER") + buildPersonCards(msRead, fb) +
+            buildSubHead("RESEARCH SEMESTER") + buildPersonCards(msRes, fb, true) +
+            buildSubHead("READING SEMESTER") + buildPersonCards(msRead, fb, true) +
             '<div style="height:8px"></div>' +
             buildSecHead("Undergraduate Students", ugCount) +
-            buildSubHead("LEVEL 4") + buildPersonCards(ug4, fb) +
-            buildSubHead("LEVEL 3") + buildPersonCards(ug3, fb) +
+            buildSubHead("LEVEL 4") + buildPersonCards(ug4, fb, true) +
+            buildSubHead("LEVEL 3") + buildPersonCards(ug3, fb, true) +
             buildBanner(s.ctaTitle, esc(s.ctaText), s.ctaBtnText, s.ctaBtnUrl, /^https?:/i.test(s.ctaBtnUrl)) +
           "</div>"
         );
@@ -2658,14 +2792,14 @@
           : "";
 
         var secs = "";
-        if (phd.length) secs += buildSecHead("Ph.D.", phd.length) + buildPersonCards(phd, fb) + '<div style="height:8px"></div>';
-        if (phdCo.length || !phd.length) secs += buildSecHead("Ph.D. (Co-supervised)", phdCo.length) + buildPersonCards(phdCo, fb) + '<div style="height:8px"></div>';
-        secs += buildSecHead("M.S.", ms.length) + buildPersonCards(ms, fb) + '<div style="height:8px"></div>';
-        if (msCo.length) secs += buildSecHead("M.S. (Co-supervised)", msCo.length) + buildPersonCards(msCo, fb) + '<div style="height:8px"></div>';
-        secs += buildSecHead("B.Sc.", bsc.length) + buildPersonCards(bsc, fb);
+        if (phd.length) secs += buildSecHead("Ph.D.", phd.length) + buildPersonCards(phd, fb, false) + '<div style="height:8px"></div>';
+        if (phdCo.length || !phd.length) secs += buildSecHead("Ph.D. (Co-supervised)", phdCo.length) + buildPersonCards(phdCo, fb, false) + '<div style="height:8px"></div>';
+        secs += buildSecHead("M.S.", ms.length) + buildPersonCards(ms, fb, false) + '<div style="height:8px"></div>';
+        if (msCo.length) secs += buildSecHead("M.S. (Co-supervised)", msCo.length) + buildPersonCards(msCo, fb, false) + '<div style="height:8px"></div>';
+        secs += buildSecHead("B.Sc.", bsc.length) + buildPersonCards(bsc, fb, false);
 
         return (
-          PORTAL_STYLE +
+          PORTAL_STYLE + PERSON_CARD_STYLE +
           '<div class="ngl-root">' +
             buildIntroCard(al.eyebrow, al.heading, boldMention(al.intro, al.boldLeaderName), al.showStatsBar !== false ? "22px" : "30px") +
             stats + secs +
@@ -3105,8 +3239,26 @@
       return false;
     }
 
+    function getSkillLibrary() {
+      if (!Array.isArray(state.skillLibrary) || !state.skillLibrary.length) {
+        state.skillLibrary = clone(DEFAULT_STATE.skillLibrary);
+      }
+      return state.skillLibrary;
+    }
+
+    function buildSkillQuickSelect(arrPath, idx) {
+      var lib = getSkillLibrary();
+      var opts = '<option value="">+ Add Common Skill...</option>' +
+        lib.map(function (sk) {
+          return '<option value="' + esc(sk) + '">' + esc(sk) + "</option>";
+        }).join("") +
+        '<option value="__NEW_SKILL__">\u2795 Create New Common Skill...</option>';
+      return '<select class="sel" data-skill-pick="' + esc(arrPath) + '" data-idx="' + idx + '">' + opts + "</select>";
+    }
+
     function buildPersonRecordsPanel(pageKey, groupKey, title, promoteCfg) {
       if (activeSubTab !== "all" && activeSubTab !== groupKey) return "";
+      var isStudent = pageKey === "students";
       var list = state[pageKey][groupKey] || [];
       var cards = "";
       list.forEach(function (p, idx) {
@@ -3116,6 +3268,29 @@
           : "";
         var testRg = normUrl(p.rgUrl) || (p.name ? "https://www.researchgate.net/search/researcher?q=" + encodeURIComponent(p.name) : "#");
         var testGs = normUrl(p.scholarUrl) || (p.name ? "https://scholar.google.com/citations?view_op=search_authors&mauthors=" + encodeURIComponent(p.name) : "#");
+
+        var skillRow = "";
+        if (isStudent) {
+          var curSkills = splitTags(p.skills);
+          var chipsHtml = curSkills.length
+            ? '<div class="skill-chips-live">' + curSkills.map(function (sk, sIdx) {
+                return '<span class="sk-chip-edit"><span>' + esc(sk) + '</span><button type="button" class="sk-chip-rm" title="Remove skill" data-act="rm-skill-tag" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-sidx="' + sIdx + '">&times;</button></span>';
+              }).join("") + "</div>"
+            : "";
+          skillRow =
+            '<div class="skill-row-box">' +
+              '<div class="f-group" style="flex:1 1 260px">' +
+                '<label>Skills (Comma-separated \u2014 shown as tags on card)</label>' +
+                '<input type="text" class="inp" placeholder="e.g. CAD Design, IoT &amp; Sensors, Data Analysis" value="' + esc(p.skills || "") + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="skills" />' +
+                chipsHtml +
+              "</div>" +
+              '<div class="f-group" style="flex:0 1 235px;min-width:190px">' +
+                '<label>Quick-Pick or Add Skill</label>' +
+                buildSkillQuickSelect(pageKey + "." + groupKey, idx) +
+              "</div>" +
+            "</div>";
+        }
+
         cards +=
           '<div class="record-box">' +
             '<div class="record-top">' +
@@ -3128,11 +3303,13 @@
                 '<button type="button" class="act-btn danger" data-act="del" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '">Remove</button>' +
               "</div>" +
             "</div>" +
-            '<div class="r-grid-3">' +
+            '<div class="r-grid-4">' +
+              '<div class="f-group"><label>Email (Upper \u2709 Icon)</label><input type="email" class="inp" placeholder="student@bau.edu.bd (optional)" value="' + esc(p.email || "") + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="email" /></div>' +
               '<div class="f-group"><label>ResearchGate URL</label><div class="f-url-wrap"><input type="text" class="inp" placeholder="Auto-search if blank (or none)" value="' + esc(p.rgUrl) + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="rgUrl" /><a class="link-test-btn" href="' + esc(testRg) + '" target="_blank" rel="noopener noreferrer" title="Test ResearchGate Link">\u2197</a></div></div>' +
               '<div class="f-group"><label>Google Scholar URL</label><div class="f-url-wrap"><input type="text" class="inp" placeholder="Auto-search if blank (or none)" value="' + esc(p.scholarUrl) + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="scholarUrl" /><a class="link-test-btn" href="' + esc(testGs) + '" target="_blank" rel="noopener noreferrer" title="Test Scholar Link">\u2197</a></div></div>' +
-              '<div class="f-group"><label>Photo URL (Optional)</label><input type="text" class="inp" placeholder="Blank = Default User Icon" value="' + esc(p.photo) + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="photo" /></div>' +
+              '<div class="f-group"><label>Photo URL (240\u00D7240 px)</label><input type="text" class="inp" placeholder="Blank = Initials Monogram" value="' + esc(p.photo) + '" data-arr="' + pageKey + "." + groupKey + '" data-idx="' + idx + '" data-key="photo" /></div>' +
             "</div>" +
+            skillRow +
           "</div>";
       });
       return (
@@ -3380,10 +3557,17 @@
             { id: "settings", label: "Header & Banner" }
           ]) +
           '<div class="utility-bar">' +
-            '<input type="search" class="search-field" id="tbl-filter" placeholder="Filter students by name or URL..." value="' + esc(searchFilter) + '" />' +
+            '<input type="search" class="search-field" id="tbl-filter" placeholder="Filter students by name, email, skill, or URL..." value="' + esc(searchFilter) + '" />' +
             '<div style="display:flex;flex-wrap:wrap;gap:14px">' +
               fCheck("Top Counter Row", "students.showStatsBar", st.showStatsBar !== false) +
               fCheck("Auto-Search Empty Links", "students.autoSearchFallback", st.autoSearchFallback !== false) +
+            "</div>" +
+          "</div>" +
+          '<div class="sk-bank-bar">' +
+            '<div style="font-size:12.5px;color:#465D59"><strong style="color:#073D3D">Common Skills List (' + getSkillLibrary().length + '):</strong> Select skills from any student\'s dropdown below, or add a new reusable skill to the list:</div>' +
+            '<div class="sk-bank-add">' +
+              '<input type="text" class="inp" id="new-common-skill-inp" placeholder="New skill name (e.g. Robotics, 3D Printing)" />' +
+              '<button type="button" class="act-btn accent" id="btn-add-common-skill" style="padding:7.5px 12px;white-space:nowrap">+ Add Skill</button>' +
             "</div>" +
           "</div>" +
           buildPersonRecordsPanel("students", "ra", "Research Assistant", null) +
@@ -3715,6 +3899,30 @@
           "</div></div>";
       }
 
+      var newSkBtn = document.getElementById("btn-add-common-skill");
+      var newSkInp = document.getElementById("new-common-skill-inp");
+      if (newSkBtn && newSkInp) {
+        var addNewCommon = function () {
+          var v = String(newSkInp.value || "").trim().replace(/,/g, "");
+          if (!v) return;
+          var lib = getSkillLibrary();
+          var exists = lib.some(function (x) { return x.toLowerCase() === v.toLowerCase(); });
+          if (!exists) {
+            lib.push(v);
+            saveState(true);
+            renderEditorPane();
+            notify("\u2713 Added '" + v + "' to Common Skills list", false);
+          } else {
+            newSkInp.value = "";
+            notify("'" + v + "' is already in Common Skills", false);
+          }
+        };
+        newSkBtn.addEventListener("click", addNewCommon);
+        newSkInp.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter") { ev.preventDefault(); addNewCommon(); }
+        });
+      }
+
       var flt = document.getElementById("tbl-filter");
       if (flt) {
         flt.addEventListener("input", function (ev) {
@@ -4040,6 +4248,36 @@
       if (e.type === "input" && isSelOrChk) return;
       if (e.type === "change" && !isSelOrChk) return;
 
+      var skPick = el.getAttribute("data-skill-pick");
+      if (skPick && e.type === "change") {
+        var chosen = el.value;
+        el.value = "";
+        if (!chosen) return;
+        if (chosen === "__NEW_SKILL__") {
+          var custom = prompt("Enter new skill name to add to Common Skills list:");
+          if (!custom) return;
+          chosen = String(custom).trim().replace(/,/g, "");
+          if (!chosen) return;
+          var lib2 = getSkillLibrary();
+          if (!lib2.some(function (x) { return x.toLowerCase() === chosen.toLowerCase(); })) {
+            lib2.push(chosen);
+          }
+        }
+        var pIdx = parseInt(el.getAttribute("data-idx"), 10);
+        var pArr = getNestedArr(skPick);
+        if (pArr && pArr[pIdx]) {
+          var cur = splitTags(pArr[pIdx].skills);
+          if (!cur.some(function (x) { return x.toLowerCase() === chosen.toLowerCase(); })) {
+            cur.push(chosen);
+            pArr[pIdx].skills = cur.join(", ");
+          }
+          saveState(true);
+          renderEditorPane();
+          renderPreviewPane();
+        }
+        return;
+      }
+
       var bind = el.getAttribute("data-bind");
       if (bind) {
         setNested(bind, el.value);
@@ -4115,7 +4353,16 @@
       var arrP = btn.getAttribute("data-arr");
       var idx = parseInt(btn.getAttribute("data-idx"), 10);
 
-      if (act === "add-person") getNestedArr(arrP).push({ name: "", photo: "", rgUrl: "", scholarUrl: "" });
+      if (act === "add-person") getNestedArr(arrP).push({ name: "", email: "", skills: "", photo: "", rgUrl: "", scholarUrl: "" });
+      else if (act === "rm-skill-tag") {
+        var pList = getNestedArr(arrP);
+        var sIdx = parseInt(btn.getAttribute("data-sidx"), 10);
+        if (pList && pList[idx]) {
+          var skTags = splitTags(pList[idx].skills);
+          skTags.splice(sIdx, 1);
+          pList[idx].skills = skTags.join(", ");
+        }
+      }
       else if (act === "add-pathway") getNestedArr(arrP).push({ title: "", subtitle: "", url: "/forum/" });
       else if (act === "add-edu") getNestedArr(arrP).push({ year: "", degree: "", institution: "" });
       else if (act === "add-honour") getNestedArr(arrP).push({ title: "", detail: "" });
