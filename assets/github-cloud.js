@@ -74,6 +74,7 @@
   function mergeWithDefaults(parsed) {
     var base = clone(window.NGLGen.DEFAULT_STATE);
     if (!parsed || typeof parsed !== "object") return base;
+    var hadCleanSlateV2 = Boolean(parsed.cleanSlateV2Applied);
     for (var k in base) {
       if (!(k in parsed) || parsed[k] == null) {
         parsed[k] = base[k];
@@ -87,7 +88,7 @@
     }
     if (!Array.isArray(parsed.students.phd)) parsed.students.phd = [];
     /* 1-Time Production Clean-Slate Reset: clears initial demo records from Students, Alumni, Projects, and Publications while preserving Foundation pages & Google Form/Sheet URLs */
-    if (!parsed.cleanSlateV2Applied) {
+    if (!hadCleanSlateV2) {
       parsed.students.ra = [];
       parsed.students.phd = [];
       parsed.students.msResearch = [];
@@ -106,7 +107,9 @@
       parsed.publications.conferences = [];
       parsed.publications.books = [];
       parsed.importedApplicants = [];
+      parsed.selectedApplicantsHistory = [];
       parsed.archivedApplicants = [];
+      parsed.applicantPortraits = {};
       parsed.pendingAlumni = [];
       parsed.cleanSlateV2Applied = true;
       parsed._needsCleanSlateCloudSave = true;
@@ -148,7 +151,12 @@
     }
     if (!Array.isArray(parsed.pendingAlumni)) parsed.pendingAlumni = [];
     if (!Array.isArray(parsed.importedApplicants)) parsed.importedApplicants = [];
+    if (!Array.isArray(parsed.selectedApplicantsHistory)) parsed.selectedApplicantsHistory = [];
+    if (typeof parsed.autoRemoveApprovedFromSheet !== "boolean") parsed.autoRemoveApprovedFromSheet = true;
     if (!Array.isArray(parsed.archivedApplicants)) parsed.archivedApplicants = [];
+    if (!parsed.applicantPortraits || typeof parsed.applicantPortraits !== "object" || Array.isArray(parsed.applicantPortraits)) {
+      parsed.applicantPortraits = {};
+    }
     if (parsed.joinUs && parsed.joinUs.formUrl === "PASTE_GOOGLE_FORM_LINK") parsed.joinUs.formUrl = "";
     if (Array.isArray(parsed.customPages)) {
       parsed.customPages.forEach(function (cp) {
@@ -475,8 +483,14 @@
       });
   }
 
+  function getRawPhotoBaseUrl() {
+    var owner = encodeURIComponent(String(cloud.owner || "NextGen-Rasel").trim());
+    var pubRepo = encodeURIComponent(String(cloud.publicRepo || "nextgen-lab-admin").trim());
+    return "https://raw.githubusercontent.com/" + owner + "/" + pubRepo + "/main/photos/";
+  }
+
   function listPublicPhotos() {
-    var baseCdn = getPublicBaseUrl() + "photos/";
+    var rawBaseCdn = getRawPhotoBaseUrl();
     if (!cloud.connected) {
       return Promise.resolve([]);
     }
@@ -489,10 +503,11 @@
         if (Array.isArray(items)) {
           items.forEach(function (it) {
             if (it && it.name && /\.(jpg|jpeg|png|webp)$/i.test(it.name)) {
+              var instantUrl = it.download_url || (rawBaseCdn + it.name);
               out.push({
                 filename: it.name,
-                previewUrl: it.download_url || (baseCdn + it.name),
-                cdnUrl: baseCdn + it.name
+                previewUrl: instantUrl,
+                cdnUrl: instantUrl
               });
             }
           });
@@ -507,8 +522,9 @@
   function uploadPublicPhoto(filename, rawBase64Jpg) {
     var relPath = "photos/" + filename;
     var msg = "Upload optimized 240x240 member portrait (" + filename + ")";
-    return putFileToPublicRepo(relPath, rawBase64Jpg, msg).then(function () {
-      return getPublicBaseUrl() + relPath;
+    return putFileToPublicRepo(relPath, rawBase64Jpg, msg).then(function (pJson) {
+      var dl = pJson && pJson.content && pJson.content.download_url;
+      return dl || (getRawPhotoBaseUrl() + filename);
     });
   }
 

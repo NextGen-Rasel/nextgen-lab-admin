@@ -311,11 +311,21 @@
       .join(", ");
   }
 
+  function extractDriveFileId(url) {
+    var s = String(url || "").trim();
+    if (!s) return "";
+    var mq = s.match(/[?&]id=([-\w]{20,})/);
+    if (mq) return mq[1];
+    var mp = s.match(/\/d\/([-\w]{20,})/);
+    if (mp) return mp[1];
+    var ma = s.match(/[-\w]{25,}/);
+    return ma ? ma[0] : "";
+  }
+
   function enrichApplicant(a) {
     var pUrl = String(a.photoDriveUrl || "").trim();
     if (!a.photoDriveId && pUrl) {
-      var dm = pUrl.match(/[-\w]{25,}/);
-      a.photoDriveId = dm ? dm[0] : "";
+      a.photoDriveId = extractDriveFileId(pUrl);
     }
     a.suggestedCohort = inferCohortFromApplicant(a);
     a.levelGroup = classifyLevelGroup(a);
@@ -342,17 +352,52 @@
       });
   }
 
-  function fetchGoogleDrivePhotoDataUri(apiUrl, apiKey, driveFileId) {
+  function fetchGoogleDrivePhotoDataUri(apiUrl, apiKey, driveFileId, preferThumb) {
     var u = String(apiUrl || "").trim();
     if (!u || !driveFileId) return Promise.reject(new Error("Missing Drive photo ID or Sheet Web App URL."));
     var sep = u.indexOf("?") === -1 ? "?" : "&";
-    var full = u + sep + "photoId=" + encodeURIComponent(driveFileId) + (apiKey ? "&key=" + encodeURIComponent(apiKey) : "");
+    var full = u + sep + "photoId=" + encodeURIComponent(driveFileId) +
+      (preferThumb ? "&thumb=1" : "") +
+      (apiKey ? "&key=" + encodeURIComponent(apiKey) : "");
     return fetch(full, { method: "GET", cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d || !d.ok || !d.dataUri) throw new Error((d && d.error) || "Could not load Drive photo.");
         return d.dataUri;
       });
+  }
+
+  function fetchGoogleDriveThumbBatch(apiUrl, apiKey, driveFileIds) {
+    var u = String(apiUrl || "").trim();
+    var ids = (driveFileIds || []).filter(Boolean);
+    if (!u || !ids.length) return Promise.resolve({ supported: false, thumbs: {} });
+    var sep = u.indexOf("?") === -1 ? "?" : "&";
+    var full = u + sep + "thumbIds=" + encodeURIComponent(ids.join(",")) + (apiKey ? "&key=" + encodeURIComponent(apiKey) : "");
+    return fetch(full, { method: "GET", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.ok && d.thumbs && typeof d.thumbs === "object") {
+          return { supported: true, thumbs: d.thumbs };
+        }
+        return { supported: false, thumbs: {} };
+      })
+      .catch(function () {
+        return { supported: false, thumbs: {} };
+      });
+  }
+
+  function removeApplicantFromGoogleSheet(apiUrl, apiKey, appObj) {
+    var u = String(apiUrl || "").trim();
+    if (!u || !appObj) return Promise.resolve({ ok: false });
+    var sep = u.indexOf("?") === -1 ? "?" : "&";
+    var full = u + sep + "action=removeApplicant" +
+      "&email=" + encodeURIComponent(String(appObj.email || "").trim()) +
+      "&studentId=" + encodeURIComponent(String(appObj.studentId || "").trim()) +
+      "&name=" + encodeURIComponent(String(appObj.name || "").trim()) +
+      (apiKey ? "&key=" + encodeURIComponent(apiKey) : "");
+    return fetch(full, { method: "GET", cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .catch(function () { return { ok: false }; });
   }
 
   function parseCsvRows(csvText) {
@@ -410,7 +455,7 @@
     var cExp = col(["previous experience", "prior project", "experience"]);
     var cMotiv = col(["why do you want", "motivation", "agricultural problem"]);
     var cCv = col(["cv", "resume"]);
-    var cPhoto = col(["portrait", "photo"]);
+    var cPhoto = col(["portrait", "photo", "image", "picture", "headshot", "avatar"]);
 
     function g(r, idx) { return idx >= 0 && idx < r.length ? String(r[idx] || "").trim() : ""; }
     var out = [];
@@ -456,6 +501,8 @@
     enrichApplicant: enrichApplicant,
     fetchGoogleSheetApplicants: fetchGoogleSheetApplicants,
     fetchGoogleDrivePhotoDataUri: fetchGoogleDrivePhotoDataUri,
+    fetchGoogleDriveThumbBatch: fetchGoogleDriveThumbBatch,
+    removeApplicantFromGoogleSheet: removeApplicantFromGoogleSheet,
     parseApplicantsCsv: parseApplicantsCsv
   };
 })(window);

@@ -5,6 +5,38 @@
 (function (window) {
   "use strict";
 
+  var LOCAL_PORTRAIT_CACHE_KEY = "ngl_uploaded_portraits_cache_v1";
+  var sessionPortraitMap = {};
+
+  function loadPortraitCache() {
+    try {
+      var raw = localStorage.getItem(LOCAL_PORTRAIT_CACHE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") sessionPortraitMap = parsed;
+      }
+    } catch (e) {}
+  }
+
+  function rememberUploadedPortrait(cdnUrl, dataUri) {
+    if (!cdnUrl || !dataUri) return;
+    sessionPortraitMap[cdnUrl] = dataUri;
+    try {
+      var keys = Object.keys(sessionPortraitMap);
+      if (keys.length > 40) {
+        keys.slice(0, keys.length - 40).forEach(function (k) { delete sessionPortraitMap[k]; });
+      }
+      localStorage.setItem(LOCAL_PORTRAIT_CACHE_KEY, JSON.stringify(sessionPortraitMap));
+    } catch (e) {}
+  }
+
+  function getCachedDataUri(cdnUrl) {
+    if (!cdnUrl) return "";
+    return sessionPortraitMap[cdnUrl] || "";
+  }
+
+  loadPortraitCache();
+
   var activeImg = null;
   var cropState = {
     scale: 1,
@@ -229,11 +261,12 @@
         if (window.NGLCloud && window.NGLCloud.isConnected()) {
           window.NGLCloud.uploadPublicPhoto(fname, rawB64)
             .then(function (cdnUrl) {
+              rememberUploadedPortrait(cdnUrl, dataUri);
               btnApply.disabled = false;
               btnApply.textContent = origText;
               var cb = cropState.onComplete;
               closeModal();
-              if (cb) cb(cdnUrl, { hosted: true, filename: fname });
+              if (cb) cb(cdnUrl, { hosted: true, filename: fname, dataUri: dataUri });
             })
             .catch(function () {
               /* Graceful fallback: embed compact ~11 KB 240x240 data URI so user is never blocked */
@@ -289,13 +322,14 @@
         if (window.NGLCloud && window.NGLCloud.isConnected()) {
           window.NGLCloud.uploadPublicPhoto(fname, rawB64)
             .then(function (cdnUrl) {
-              resolve({ url: cdnUrl, hosted: true, filename: fname });
+              rememberUploadedPortrait(cdnUrl, dataUri);
+              resolve({ url: cdnUrl, hosted: true, filename: fname, dataUri: dataUri });
             })
             .catch(function () {
-              resolve({ url: dataUri, hosted: false });
+              resolve({ url: dataUri, hosted: false, dataUri: dataUri });
             });
         } else {
-          resolve({ url: dataUri, hosted: false });
+          resolve({ url: dataUri, hosted: false, dataUri: dataUri });
         }
       };
       img.onerror = function () {
@@ -310,6 +344,7 @@
     openFilePicker: openFilePicker,
     openFromImageSource: openFromImageSource,
     autoConvertAndHostPortrait: autoConvertAndHostPortrait,
+    getCachedDataUri: getCachedDataUri,
     closeModal: closeModal
   };
 })(window);

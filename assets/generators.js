@@ -10,8 +10,11 @@
     cleanSlateV2Applied: true,
     googleSheetApiUrl: "",
     googleSheetApiKey: "",
+    autoRemoveApprovedFromSheet: true,
     importedApplicants: [],
+    selectedApplicantsHistory: [],
     archivedApplicants: [],
+    applicantPortraits: {},
     pendingAlumni: [],
     publishedHashes: {},
     about: {
@@ -236,6 +239,10 @@
   function normUrl(u) {
     var s = String(u || "").trim();
     if (!s || s.toLowerCase() === "none" || s === "PASTE_GOOGLE_FORM_LINK") return "";
+    var ghPagesPhoto = s.match(/^https:\/\/([a-z0-9-]+)\.github\.io\/([^/]+)\/photos\/([^?#]+)$/i);
+    if (ghPagesPhoto) {
+      return "https://raw.githubusercontent.com/" + ghPagesPhoto[1] + "/" + ghPagesPhoto[2] + "/main/photos/" + ghPagesPhoto[3];
+    }
     if (/^(https?:\/\/|mailto:|data:image\/|\/|#)/i.test(s)) return s;
     return "https://" + s;
   }

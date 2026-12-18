@@ -20,13 +20,107 @@ function doGet(e) {
     return jsonResponse({ ok: false, error: "Invalid access key." });
   }
 
+  // Endpoint 0A: Remove approved or cleared applicant from Google Sheet AND linked Google Form
+  if (params.action === "removeApplicant") {
+    var targetEmail = String(params.email || "").trim().toLowerCase();
+    var targetSid   = String(params.studentId || "").trim().toLowerCase();
+    var targetName  = String(params.name || "").trim().toLowerCase();
+    if (!targetEmail && !targetSid && !targetName) {
+      return jsonResponse({ ok: false, error: "Missing applicant identifier." });
+    }
+    var ssDel = SpreadsheetApp.getActiveSpreadsheet();
+    var shDel = ssDel.getSheets()[0];
+    var vals = shDel.getDataRange().getDisplayValues();
+    var removedRows = 0;
+    var removedFormResponses = 0;
+
+    if (vals && vals.length >= 2) {
+      var hdrs = vals[0].map(function (h) { return String(h || "").trim().toLowerCase(); });
+      function fCol(kws) {
+        for (var k2 = 0; k2 < kws.length; k2++) {
+          for (var c2 = 0; c2 < hdrs.length; c2++) {
+            if (hdrs[c2].indexOf(kws[k2]) !== -1) return c2;
+          }
+        }
+        return -1;
+      }
+      var colEm = fCol(["email"]);
+      var colId = fCol(["student id"]);
+      var colNm = fCol(["full name", "name"]);
+
+      for (var rr = vals.length - 1; rr >= 1; rr--) {
+        var rEm = colEm >= 0 ? String(vals[rr][colEm] || "").trim().toLowerCase() : "";
+        var rId = colId >= 0 ? String(vals[rr][colId] || "").trim().toLowerCase() : "";
+        var rNm = colNm >= 0 ? String(vals[rr][colNm] || "").trim().toLowerCase() : "";
+        var matched = false;
+        if (targetEmail && rEm && rEm === targetEmail) matched = true;
+        else if (targetSid && rId && rId === targetSid) matched = true;
+        else if (!targetEmail && !targetSid && targetName && rNm === targetName) matched = true;
+
+        if (matched) {
+          shDel.deleteRow(rr + 1);
+          removedRows++;
+        }
+      }
+    }
+
+    try {
+      var formUrl = shDel.getFormUrl();
+      if (formUrl) {
+        var form = FormApp.openByUrl(formUrl);
+        var resps = form.getResponses();
+        for (var fi = resps.length - 1; fi >= 0; fi--) {
+          var fResp = resps[fi];
+          var fEm = String(fResp.getRespondentEmail() || "").trim().toLowerCase();
+          var itemMatch = false;
+          var items = fResp.getItemResponses();
+          for (var ii = 0; ii < items.length; ii++) {
+            var ans = String(items[ii].getResponse() || "").trim().toLowerCase();
+            if (!ans) continue;
+            if ((targetEmail && ans === targetEmail) || (targetSid && ans === targetSid)) {
+              itemMatch = true;
+              break;
+            }
+          }
+          if ((targetEmail && fEm === targetEmail) || itemMatch) {
+            form.deleteResponse(fResp.getId());
+            removedFormResponses++;
+          }
+        }
+      }
+    } catch (formErr) {}
+
+    return jsonResponse({ ok: true, removedRows: removedRows, removedFormResponses: removedFormResponses });
+  }
+
+  // Endpoint 0: Fast Batch Drive Thumbnails (?thumbIds=id1,id2,...) — ~15 KB each via Google Drive getThumbnail()
+  if (params.thumbIds) {
+    var ids = String(params.thumbIds).split(",").map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 15);
+    var thumbs = {};
+    for (var t = 0; t < ids.length; t++) {
+      try {
+        var tf = DriveApp.getFileById(ids[t]);
+        var tb = tf.getThumbnail();
+        if (!tb && tf.getSize() <= 900000) tb = tf.getBlob();
+        if (tb) {
+          var tMime = tb.getContentType() || "image/jpeg";
+          thumbs[ids[t]] = "data:" + tMime + ";base64," + Utilities.base64Encode(tb.getBytes());
+        }
+      } catch (e) {}
+    }
+    return jsonResponse({ ok: true, thumbs: thumbs });
+  }
+
   // Endpoint 1: Fetch an uploaded Google Drive Portrait Photo as base64 for the 240x240 Studio Cropper
   if (params.photoId) {
     try {
       var file = DriveApp.getFileById(params.photoId);
-      var mime = file.getMimeType() || "image/jpeg";
-      var b64 = Utilities.base64Encode(file.getBlob().getBytes());
-      return jsonResponse({ ok: true, dataUri: "data:" + mime + ";base64," + b64 });
+      var mime = String(file.getMimeType() || "image/jpeg").toLowerCase();
+      var useThumb = params.thumb === "1" || mime.indexOf("heic") !== -1 || mime.indexOf("heif") !== -1 || file.getSize() > 3000000;
+      var blob = useThumb ? (file.getThumbnail() || file.getBlob()) : file.getBlob();
+      var outMime = blob.getContentType() || mime || "image/jpeg";
+      var b64 = Utilities.base64Encode(blob.getBytes());
+      return jsonResponse({ ok: true, dataUri: "data:" + outMime + ";base64," + b64 });
     } catch (err) {
       return jsonResponse({ ok: false, error: "Could not read Drive photo: " + err.message });
     }
@@ -67,16 +161,21 @@ function doGet(e) {
   var cExp    = findCol(["previous experience", "prior project"]);
   var cMotiv  = findCol(["why do you want", "motivation"]);
   var cCv     = findCol(["cv", "resume"]);
-  var cPhoto  = findCol(["portrait", "photo"]);
+  var cPhoto  = findCol(["portrait", "photo", "image", "picture", "headshot", "avatar"]);
 
   function val(row, idx) {
     return idx >= 0 && idx < row.length ? String(row[idx] || "").trim() : "";
   }
 
   function extractDriveId(url) {
-    if (!url) return "";
-    var m = url.match(/[-\w]{25,}/);
-    return m ? m[0] : "";
+    var s = String(url || "").trim();
+    if (!s) return "";
+    var mQuery = s.match(/[?&]id=([-\w]{20,})/);
+    if (mQuery) return mQuery[1];
+    var mPath = s.match(/\/d\/([-\w]{20,})/);
+    if (mPath) return mPath[1];
+    var mAny = s.match(/[-\w]{25,}/);
+    return mAny ? mAny[0] : "";
   }
 
   var out = [];

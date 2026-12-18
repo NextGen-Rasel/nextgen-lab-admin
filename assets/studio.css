@@ -1042,7 +1042,40 @@ table.data-grid tbody tr:hover {
   background: var(--surface-hover);
 }
 table.data-grid tbody tr.is-selected {
-  background: #F0F7F6;
+  background: #EAF4F2;
+  box-shadow: inset 3.5px 0 0 var(--brand-teal);
+}
+
+table.data-grid input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 1.8px solid #94A3B8;
+  border-radius: 5px;
+  background: #FFFFFF;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  margin: 0;
+  vertical-align: middle;
+  transition: all 120ms ease;
+}
+table.data-grid input[type="checkbox"]:hover {
+  border-color: var(--brand-teal);
+  box-shadow: 0 0 0 3px rgba(7, 61, 61, 0.09);
+}
+table.data-grid input[type="checkbox"]:checked {
+  background: var(--brand-teal);
+  border-color: var(--brand-teal);
+}
+table.data-grid input[type="checkbox"]:checked::before {
+  content: "";
+  width: 9.5px;
+  height: 5.5px;
+  border-left: 2.1px solid #E6C981;
+  border-bottom: 2.1px solid #E6C981;
+  transform: rotate(-45deg) translate(0.5px, -1px);
 }
 
 table.data-grid td {
@@ -1060,7 +1093,7 @@ table.data-grid td {
 .avatar-sm {
   width: 36px;
   height: 36px;
-  border-radius: 50%;
+  border-radius: 10px;
   object-fit: cover;
   border: 1.5px solid var(--brand-gold);
   background: var(--brand-gold-tint);
@@ -1397,8 +1430,8 @@ table.data-grid td {
 /* Lab Head Approval Cards Grid */
 .approval-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(372px, 100%), 420px));
+  gap: 20px;
 }
 .approval-card {
   background: var(--surface);

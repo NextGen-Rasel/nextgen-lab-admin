@@ -39,11 +39,12 @@
   };
 
   /* Form Applicants Analytics & Onboarding State */
-  var applicantSubTab = "analytics"; // "analytics" | "records"
+  var applicantSubTab = "pending";   // "pending" | "analytics" | "selected" | "archived"
   var applicantLevelFilter = "all";  // "all" | "ug3" | "ug4" | "ms" | "phd"
   var applicantYearFilter = "all";   // "all" | "2026" | ...
-  var applicantStatusFilter = "active"; // "active" | "pending" | "selected" | "archived"
+  var applicantStatusFilter = "pending";
   var applicantSort = "newest";      // "newest" | "cgpa"
+  var applicantHighCgpaOnly = false; // Quick filter: CGPA >= 3.50
   var showSheetSettings = false;
   var sheetAutoFetched = false;
   var sheetFetching = false;
@@ -54,6 +55,33 @@
   var applicantTargetOverrides = {};
   var applicantPhotoOverrides = {};
   var applicantDriveThumbCache = {};
+  var applicantFullDriveCache = {};
+  var applicantThumbFailedMap = {};
+  var thumbPumpRunning = false;
+  var batchThumbsUnsupported = false;
+  var APPLICANT_THUMB_STORAGE_KEY = "ngl_applicant_thumbs_cache_v1";
+
+  (function loadPersistedApplicantThumbs() {
+    try {
+      var raw = localStorage.getItem(APPLICANT_THUMB_STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          applicantDriveThumbCache = parsed;
+        }
+      }
+    } catch (e) {}
+  })();
+
+  function persistApplicantThumbs() {
+    try {
+      var keys = Object.keys(applicantDriveThumbCache);
+      if (keys.length > 90) {
+        keys.slice(0, keys.length - 90).forEach(function (k) { delete applicantDriveThumbCache[k]; });
+      }
+      localStorage.setItem(APPLICANT_THUMB_STORAGE_KEY, JSON.stringify(applicantDriveThumbCache));
+    } catch (e) {}
+  }
 
   var undoSnapshot = null;
   var toastTimer = null;
@@ -137,7 +165,13 @@
   }
 
   function resolveAvatarPreviewSrc(rawUrl) {
-    return Gen.normUrl(rawUrl);
+    var norm = Gen.normUrl(rawUrl);
+    if (!norm) return "";
+    if (Cropper && typeof Cropper.getCachedDataUri === "function") {
+      var localData = Cropper.getCachedDataUri(norm);
+      if (localData) return localData;
+    }
+    return norm;
   }
 
   function isWebsitePageView(v) {
@@ -353,13 +387,14 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  function renderAvatarSm(person) {
+  function renderAvatarSm(person, driveIdAttr) {
     var pUrl = resolveAvatarPreviewSrc(person && person.photo);
     var nm = String((person && person.name) || "").trim();
+    var dAttr = driveIdAttr ? ' data-drive-avatar="' + esc(driveIdAttr) + '"' : "";
     if (pUrl) {
-      return '<img class="avatar-sm" src="' + esc(pUrl) + '" alt="' + esc(nm) + '" loading="lazy" />';
+      return '<img class="avatar-sm" src="' + esc(pUrl) + '" alt="' + esc(nm) + '" data-person-name="' + esc(nm) + '"' + dAttr + ' loading="lazy" />';
     }
-    return '<span class="avatar-sm">' + esc(Gen.smartInitials(nm)) + "</span>";
+    return '<span class="avatar-sm" data-person-name="' + esc(nm) + '"' + dAttr + '>' + esc(Gen.smartInitials(nm)) + "</span>";
   }
 
   /* ==========================================================================
@@ -455,7 +490,10 @@
     var pubCount = totalPubsCount();
     var projCount = Gen.activeRows(state.projects.ongoing, "title").length;
     var areaCount = Gen.activeRows(state.researchAreas.areas, "title").length;
-    var appBadge = loadedApplicants.length && !isSampleApplicantsMode ? loadedApplicants.length : null;
+    var pendingAppCnt = loadedApplicants.filter(function (a) {
+      return !isApplicantImported(a) && !isApplicantArchived(a);
+    }).length;
+    var appBadge = loadedApplicants.length && !isSampleApplicantsMode ? pendingAppCnt : null;
 
     function navBtn(id, label, iconSvg, countVal, goldBadge) {
       var isAct = activeView === id;
@@ -552,9 +590,11 @@
         isSampleApplicantsMode = false;
         loadedApplicants = apps;
         applicantTargetOverrides = {};
+        applicantThumbFailedMap = {};
         showSheetSettings = false;
         renderRail();
         if (activeView === "applicants") renderStage();
+        pumpApplicantThumbnails();
         if (forceManual) showToast("Synced " + apps.length + " response(s) from Google Sheet.");
       })
       .catch(function (err) {
@@ -732,28 +772,26 @@
       var html = "";
 
       if (singleCohort === "ug3") {
-        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="ug4">Promote &rarr; Level 4</button>';
+        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="ug4">Promote to Level 4</button>';
       } else if (singleCohort === "ug4") {
-        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="msReading" title="Moves directly to M.S. Reading without adding to B.Sc. Alumni">Admitted to M.S. &rarr; M.S. Reading</button>';
-        html += '<button type="button" class="btn btn-sm" style="background:#0A4F4F;color:#FFFFFF;border-color:#136C6C" data-bulk="stu-graduate" data-target="bsc">Complete B.Sc. &rarr; Approval</button>';
+        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="msReading" title="Moves directly to M.S. Reading without adding to B.Sc. Alumni">Promote to M.S. (Reading)</button>';
+        html += '<button type="button" class="btn btn-sm" style="background:#0A4F4F;color:#FFFFFF;border-color:#136C6C" data-bulk="stu-graduate" data-target="bsc">Graduate to B.Sc. Alumni</button>';
       } else if (singleCohort === "msReading") {
-        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="msResearch">Promote &rarr; M.S. Research</button>';
+        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-move" data-to="msResearch">Promote to M.S. (Research)</button>';
       } else if (singleCohort === "msResearch") {
-        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-graduate" data-target="ms">Complete M.S. &rarr; Approval</button>';
-        html += '<button type="button" class="btn btn-sm" style="background:#0A4F4F;color:#FFFFFF;border-color:#136C6C" data-bulk="stu-graduate" data-target="msCo">Approval (Co-supervised)</button>';
+        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-graduate" data-target="ms">Graduate to M.S. Alumni</button>';
       } else if (singleCohort === "phd") {
-        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-graduate" data-target="phd">Complete Ph.D. &rarr; Approval</button>';
-        html += '<button type="button" class="btn btn-sm" style="background:#0A4F4F;color:#FFFFFF;border-color:#136C6C" data-bulk="stu-graduate" data-target="phdCo">Approval (Co-supervised)</button>';
+        html += '<button type="button" class="btn btn-sm btn-gold" data-bulk="stu-graduate" data-target="phd">Graduate to Ph.D. Alumni</button>';
       }
 
       html +=
         '<select id="bulk-move-cohort-sel" class="sel" style="width:auto;height:28px;padding:0 8px;font-size:12px;background:#083434;color:#FFFFFF;border-color:rgba(255,255,255,0.2)">' +
-          '<option value="">Move cohort...</option>' +
+          '<option value="">Change Level / Cohort...</option>' +
           STUDENT_COHORTS.map(function (c) {
             return '<option value="' + esc(c.key) + '">' + esc(c.label) + "</option>";
           }).join("") +
         "</select>" +
-        '<button type="button" class="btn btn-sm btn-danger" data-bulk="stu-delete">Remove</button>';
+        '<button type="button" class="btn btn-sm btn-danger" data-bulk="stu-delete">Delete</button>';
 
       btnsEl.innerHTML = html;
       dock.classList.add("visible");
@@ -1031,7 +1069,7 @@
     } else {
       cardsHtml = Gen.PERSON_CARD_STYLE + '<div class="approval-grid">' + list.map(function (item, idx) {
         var opts = ALUMNI_COHORTS.map(function (c) {
-          return '<option value="' + esc(c.key) + '"' + (item.targetCohort === c.key ? " selected" : "") + '>' + esc(c.label) + " Alumni</option>";
+          return '<option value="' + esc(c.key) + '"' + (item.targetCohort === c.key ? " selected" : "") + '>' + esc(c.short) + " Alumni</option>";
         }).join("");
         var fromLabel = item.fromCohort ? cohortShort(STUDENT_COHORTS, item.fromCohort) : "Current Students";
         var itemForCard = Cloud.clone(item);
@@ -1040,18 +1078,18 @@
 
         return (
           '<div class="approval-card">' +
-            '<div style="padding:11px 13px;border-bottom:1px solid var(--border);background:var(--surface-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-              '<span class="badge">From ' + esc(fromLabel) + '</span>' +
-              '<select class="sel" style="width:auto;height:28px;padding:0 8px;font-size:12px;font-weight:600" data-act="pa-target-change" data-idx="' + idx + '">' + opts + '</select>' +
+            '<div style="padding:11px 14px;border-bottom:1px solid var(--border);background:var(--surface-subtle);display:flex;align-items:center;justify-content:space-between;gap:10px">' +
+              '<span class="badge" style="flex-shrink:0">From ' + esc(fromLabel) + '</span>' +
+              '<select class="sel" style="width:auto;max-width:195px;min-width:0;height:30px;padding:0 26px 0 10px;font-size:12px;font-weight:600" data-act="pa-target-change" data-idx="' + idx + '">' + opts + '</select>' +
             '</div>' +
-            '<div style="padding:14px;background:#F4F5EC">' +
+            '<div style="padding:16px;background:#F4F5EC">' +
               Gen.buildSinglePersonCard(itemForCard, state.alumni.autoSearchFallback, false, alStatus, idx % 6) +
             '</div>' +
-            '<div style="padding:11px 13px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px">' +
-              '<button type="button" class="btn btn-sm btn-primary" style="flex:1" data-act="pa-approve" data-idx="' + idx + '">Approve to Alumni</button>' +
-              '<button type="button" class="btn btn-sm" data-act="pa-edit" data-idx="' + idx + '">Edit</button>' +
-              '<button type="button" class="btn btn-sm" data-act="pa-return" data-idx="' + idx + '" title="Move back to Current Students">Return</button>' +
-              '<button type="button" class="btn btn-sm btn-danger" data-act="pa-remove" data-idx="' + idx + '" title="Remove">&#10005;</button>' +
+            '<div style="padding:11px 14px;border-top:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:nowrap">' +
+              '<button type="button" class="btn btn-sm btn-primary" style="flex:1;min-width:0" data-act="pa-approve" data-idx="' + idx + '">Approve to Alumni</button>' +
+              '<button type="button" class="btn btn-sm" style="flex-shrink:0" data-act="pa-edit" data-idx="' + idx + '">Edit</button>' +
+              '<button type="button" class="btn btn-sm" style="flex-shrink:0" data-act="pa-return" data-idx="' + idx + '" title="Move back to Current Students">Return</button>' +
+              '<button type="button" class="btn btn-sm btn-danger" style="flex-shrink:0;padding:0 9px" data-act="pa-remove" data-idx="' + idx + '" title="Remove">&#10005;</button>' +
             '</div>' +
           '</div>'
         );
@@ -1103,8 +1141,207 @@
     return (state.archivedApplicants || []).indexOf(k) !== -1;
   }
 
+  function findSavedLabPhotoForApplicant(app) {
+    if (!app) return "";
+    var nmLow = String(app.name || "").trim().toLowerCase();
+    var emLow = String(app.email || "").trim().toLowerCase();
+    var i, j, arr, p;
+
+    for (i = 0; i < STUDENT_COHORTS.length; i++) {
+      arr = (state.students && state.students[STUDENT_COHORTS[i].key]) || [];
+      for (j = 0; j < arr.length; j++) {
+        p = arr[j];
+        if (!p || !p.photo) continue;
+        if ((emLow && String(p.email || "").trim().toLowerCase() === emLow) ||
+            (nmLow && String(p.name || "").trim().toLowerCase() === nmLow)) {
+          return p.photo;
+        }
+      }
+    }
+    var pend = state.pendingAlumni || [];
+    for (j = 0; j < pend.length; j++) {
+      p = pend[j];
+      if (!p || !p.photo) continue;
+      if ((emLow && String(p.email || "").trim().toLowerCase() === emLow) ||
+          (nmLow && String(p.name || "").trim().toLowerCase() === nmLow)) {
+        return p.photo;
+      }
+    }
+    for (i = 0; i < ALUMNI_COHORTS.length; i++) {
+      arr = (state.alumni && state.alumni[ALUMNI_COHORTS[i].key]) || [];
+      for (j = 0; j < arr.length; j++) {
+        p = arr[j];
+        if (!p || !p.photo) continue;
+        if ((emLow && String(p.email || "").trim().toLowerCase() === emLow) ||
+            (nmLow && String(p.name || "").trim().toLowerCase() === nmLow)) {
+          return p.photo;
+        }
+      }
+    }
+    return "";
+  }
+
+  function downscaleToThumbDataUri(rawDataUri) {
+    return new Promise(function (resolve) {
+      if (!rawDataUri) { resolve(""); return; }
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var iw = img.naturalWidth || img.width || 144;
+          var ih = img.naturalHeight || img.height || 144;
+          var size = 144;
+          var cv = document.createElement("canvas");
+          cv.width = size;
+          cv.height = size;
+          var ctx = cv.getContext("2d");
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, size, size);
+          var sc = Math.max(size / iw, size / ih);
+          var ox = (size - iw * sc) / 2;
+          var oy = Math.min(0, (size - ih * sc) * 0.14);
+          ctx.drawImage(img, ox, oy, iw * sc, ih * sc);
+          resolve(cv.toDataURL("image/jpeg", 0.82));
+        } catch (e) {
+          resolve(rawDataUri.length < 65000 ? rawDataUri : "");
+        }
+      };
+      img.onerror = function () { resolve(""); };
+      img.src = rawDataUri;
+    });
+  }
+
+  function applyDriveAvatarToDom(driveId, srcUrl) {
+    if (!driveId || !srcUrl) return;
+    var nodes = document.querySelectorAll('[data-drive-avatar="' + driveId.replace(/"/g, "") + '"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.tagName === "IMG") {
+        if (!el.getAttribute("src")) el.src = srcUrl;
+      } else if (el.parentNode) {
+        var nm = el.getAttribute("data-person-name") || "";
+        var img = document.createElement("img");
+        if (el.id) img.id = el.id;
+        img.className = el.className;
+        img.src = srcUrl;
+        img.alt = nm;
+        img.setAttribute("data-person-name", nm);
+        img.setAttribute("data-drive-avatar", driveId);
+        el.parentNode.replaceChild(img, el);
+      }
+    }
+  }
+
+  function cacheAndApplyDriveThumb(driveId, rawDataUri, isFullRes) {
+    if (!driveId || !rawDataUri) return Promise.resolve("");
+    if (isFullRes) {
+      applicantFullDriveCache[driveId] = rawDataUri;
+    }
+    return downscaleToThumbDataUri(rawDataUri).then(function (compact) {
+      var finalThumb = compact || (rawDataUri.length < 80000 ? rawDataUri : "");
+      if (finalThumb) {
+        applicantDriveThumbCache[driveId] = finalThumb;
+        persistApplicantThumbs();
+        applyDriveAvatarToDom(driveId, finalThumb);
+      }
+      return finalThumb;
+    });
+  }
+
+  function pumpApplicantThumbnails() {
+    if (thumbPumpRunning || isSampleApplicantsMode) return;
+    var apiUrl = String(state.googleSheetApiUrl || "").trim();
+    if (!apiUrl || !loadedApplicants.length) return;
+
+    var missing = [];
+    var seen = {};
+    loadedApplicants.forEach(function (a, idx) {
+      var did = a && a.photoDriveId;
+      if (!did || seen[did] || applicantThumbFailedMap[did]) return;
+      if (applicantDriveThumbCache[did]) return;
+      if (applicantPhotoOverrides[idx]) return;
+      var uKey = applicantUniqueKey(a);
+      if (state.applicantPortraits && state.applicantPortraits[uKey]) return;
+      if (findSavedLabPhotoForApplicant(a)) return;
+      seen[did] = true;
+      missing.push(did);
+    });
+
+    if (!missing.length) return;
+    thumbPumpRunning = true;
+
+    function runIndividualFallbackQueue(idsQueue) {
+      var cursor = 0;
+      var concurrency = 3;
+      function worker() {
+        if (cursor >= idsQueue.length) return Promise.resolve();
+        var nextId = idsQueue[cursor++];
+        return Imp.fetchGoogleDrivePhotoDataUri(apiUrl, state.googleSheetApiKey, nextId, true)
+          .then(function (dUri) {
+            return cacheAndApplyDriveThumb(nextId, dUri, false);
+          })
+          .catch(function () {
+            applicantThumbFailedMap[nextId] = true;
+          })
+          .then(worker);
+      }
+      var workers = [];
+      for (var w = 0; w < Math.min(concurrency, idsQueue.length); w++) {
+        workers.push(worker());
+      }
+      return Promise.all(workers);
+    }
+
+    function runBatchChunks(chunks, cIdx) {
+      if (cIdx >= chunks.length) return Promise.resolve();
+      var batch = chunks[cIdx];
+      return Imp.fetchGoogleDriveThumbBatch(apiUrl, state.googleSheetApiKey, batch)
+        .then(function (res) {
+          if (!res || !res.supported) {
+            batchThumbsUnsupported = true;
+            var remaining = [];
+            for (var r = cIdx; r < chunks.length; r++) remaining = remaining.concat(chunks[r]);
+            return runIndividualFallbackQueue(remaining);
+          }
+          var jobs = [];
+          batch.forEach(function (id) {
+            if (res.thumbs && res.thumbs[id]) {
+              jobs.push(cacheAndApplyDriveThumb(id, res.thumbs[id], false));
+            } else {
+              applicantThumbFailedMap[id] = true;
+            }
+          });
+          return Promise.all(jobs).then(function () {
+            return runBatchChunks(chunks, cIdx + 1);
+          });
+        });
+    }
+
+    var promiseChain;
+    if (batchThumbsUnsupported || typeof Imp.fetchGoogleDriveThumbBatch !== "function") {
+      promiseChain = runIndividualFallbackQueue(missing);
+    } else {
+      var chunks = [];
+      for (var i = 0; i < missing.length; i += 10) {
+        chunks.push(missing.slice(i, i + 10));
+      }
+      promiseChain = runBatchChunks(chunks, 0);
+    }
+
+    promiseChain.then(function () {
+      thumbPumpRunning = false;
+    }).catch(function () {
+      thumbPumpRunning = false;
+    });
+  }
+
   function getApplicantAvatarSrc(app, idx) {
-    if (applicantPhotoOverrides[idx]) return applicantPhotoOverrides[idx];
+    if (applicantPhotoOverrides[idx]) return resolveAvatarPreviewSrc(applicantPhotoOverrides[idx]);
+    var uKey = applicantUniqueKey(app);
+    if (state.applicantPortraits && state.applicantPortraits[uKey]) {
+      return resolveAvatarPreviewSrc(state.applicantPortraits[uKey]);
+    }
+    var savedLabPhoto = findSavedLabPhotoForApplicant(app);
+    if (savedLabPhoto) return resolveAvatarPreviewSrc(savedLabPhoto);
     if (app.photoDriveId && applicantDriveThumbCache[app.photoDriveId]) {
       return applicantDriveThumbCache[app.photoDriveId];
     }
@@ -1123,7 +1360,7 @@
     opts = opts || {};
     var lvl = opts.ignoreLevel ? "all" : applicantLevelFilter;
     var yr = applicantYearFilter;
-    var st = applicantStatusFilter;
+    var mode = opts.forceMode || (applicantSubTab === "archived" ? "archived" : "pending");
     var q = opts.ignoreSearch ? "" : searches.applicants.toLowerCase().trim();
 
     var list = loadedApplicants.map(function (a, i) {
@@ -1135,11 +1372,11 @@
 
       if (yr !== "all" && a.intakeYear !== yr) return false;
       if (lvl !== "all" && a.levelGroup !== lvl) return false;
+      if (!opts.ignoreTier && applicantHighCgpaOnly && (a.numericCgpa == null || a.numericCgpa < 3.5)) return false;
 
-      if (st === "active" && arch) return false;
-      if (st === "pending" && (imp || arch)) return false;
-      if (st === "selected" && !imp) return false;
-      if (st === "archived" && !arch) return false;
+      if (mode === "pending" && (imp || arch)) return false;
+      if (mode === "archived" && !arch) return false;
+      if (mode === "selected" && !imp) return false;
 
       if (q) {
         var hay = [a.name, a.email, a.studentId, a.regNo, a.researchInterest, a.skills, a.levelSemester, a.track].join(" ").toLowerCase();
@@ -1154,6 +1391,132 @@
       });
     }
     return list;
+  }
+
+  function getCombinedSelectedHistory() {
+    var out = [];
+    var seen = {};
+    function makeKey(o) {
+      var em = String(o.email || "").trim().toLowerCase();
+      var sid = String(o.studentId || "").trim().toLowerCase();
+      var nm = String(o.name || "").trim().toLowerCase();
+      return (em || nm) + "|" + sid;
+    }
+    (state.selectedApplicantsHistory || []).forEach(function (h, hIdx) {
+      if (!h || !h.name) return;
+      var k = makeKey(h);
+      seen[k] = true;
+      var savedPhoto = findSavedLabPhotoForApplicant(h) || h.photo || "";
+      out.push({
+        source: "history",
+        histIdx: hIdx,
+        name: h.name,
+        email: h.email || "",
+        phone: h.phone || "",
+        studentId: h.studentId || "",
+        regNo: h.regNo || "",
+        track: h.track || "",
+        levelSemester: h.levelSemester || "",
+        cgpa: h.cgpa || "",
+        researchInterest: h.researchInterest || "",
+        skills: h.skills || "",
+        cohortKey: h.cohortKey || "",
+        selectedAt: h.selectedAt || "",
+        photo: savedPhoto,
+        photoDriveId: h.photoDriveId || ""
+      });
+    });
+    /* Also include any approved applicant still present in loadedApplicants (e.g. before Sheet row removal) */
+    loadedApplicants.forEach(function (a, aIdx) {
+      if (!a || !isApplicantImported(a)) return;
+      var k = makeKey(a);
+      if (seen[k]) return;
+      seen[k] = true;
+      out.push({
+        source: "sheet",
+        sheetIdx: aIdx,
+        name: a.name,
+        email: a.email || "",
+        phone: a.phone || "",
+        studentId: a.studentId || "",
+        regNo: a.regNo || "",
+        track: a.track || "",
+        levelSemester: a.levelSemester || "",
+        cgpa: a.numericCgpa != null ? a.numericCgpa.toFixed(2) : (a.cgpa || ""),
+        researchInterest: a.researchInterest || "",
+        skills: a.cleanedSkills || a.skills || "",
+        cohortKey: a.suggestedCohort || "",
+        selectedAt: a.timestamp ? a.timestamp.split(" ")[0] : "",
+        photo: getApplicantAvatarSrc(a, aIdx),
+        photoDriveId: a.photoDriveId || ""
+      });
+    });
+    return out;
+  }
+
+  function buildSelectedApplicantsSubView() {
+    var q = searches.applicants.toLowerCase().trim();
+    var allSel = getCombinedSelectedHistory().filter(function (item) {
+      if (!q) return true;
+      var hay = [item.name, item.email, item.studentId, item.regNo, item.researchInterest, item.skills].join(" ").toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+
+    var tableHtml = !allSel.length
+      ? '<div class="empty-box"><div style="font-weight:700;color:var(--text-primary);margin-bottom:4px">No selected applicants recorded yet</div><div>When you click <strong>Add to Lab</strong> on a pending applicant, they move here and into <strong>Current Students</strong> automatically.</div></div>'
+      : '<div class="table-scroll"><table class="data-grid">' +
+          '<thead><tr>' +
+            '<th style="width:44px">#</th>' +
+            '<th>Selected Student</th>' +
+            '<th>BAU ID &amp; Reg</th>' +
+            '<th>CGPA</th>' +
+            '<th>Placed Into Cohort</th>' +
+            '<th style="text-align:right">Actions</th>' +
+          '</tr></thead><tbody>' +
+          allSel.map(function (it, i) {
+            var cohText = it.cohortKey ? cohortShort(STUDENT_COHORTS, it.cohortKey) : (it.levelSemester || it.track || "Current Students");
+            var stillInSheet = it.source === "sheet" || loadedApplicants.some(function (la) {
+              var em1 = String(la.email || "").trim().toLowerCase();
+              var em2 = String(it.email || "").trim().toLowerCase();
+              return (em1 && em2 && em1 === em2) || (String(la.name || "").trim().toLowerCase() === String(it.name || "").trim().toLowerCase());
+            });
+            return (
+              '<tr>' +
+                '<td class="tabular" style="font-size:12px;font-weight:700;color:var(--text-muted)">' + (i + 1) + '</td>' +
+                '<td>' +
+                  '<div class="person-cell">' +
+                    renderAvatarSm({ name: it.name, photo: it.photo }, it.photoDriveId) +
+                    '<div>' +
+                      '<div class="person-name">' + esc(it.name) + ' <span class="badge badge-ok" style="margin-left:4px">In Lab &#10003;</span></div>' +
+                      '<div class="person-sub">' + esc(it.email || "") + (it.selectedAt ? (" · Selected " + esc(it.selectedAt)) : "") + '</div>' +
+                    '</div>' +
+                  '</div>' +
+                '</td>' +
+                '<td><div style="font-size:12.5px;font-weight:600">ID: ' + esc(it.studentId || "—") + '</div><div class="person-sub">Reg: ' + esc(it.regNo || "—") + '</div></td>' +
+                '<td><span class="badge badge-teal tabular" style="font-weight:700">' + esc(it.cgpa || "—") + '</span></td>' +
+                '<td><span class="badge badge-warn">' + esc(cohText) + '</span></td>' +
+                '<td style="text-align:right">' +
+                  '<div class="row-actions">' +
+                    (stillInSheet && state.googleSheetApiUrl && !isSampleApplicantsMode
+                      ? '<button type="button" class="btn btn-sm" data-act="app-clean-sheet-selected" data-email="' + esc(it.email) + '" data-sid="' + esc(it.studentId) + '" data-name="' + esc(it.name) + '" title="Remove duplicate row from Google Form &amp; Sheet">Clean from Form/Sheet</button>'
+                      : "") +
+                    '<button type="button" class="btn btn-sm btn-primary" data-nav="students">Current Students &rarr;</button>' +
+                  '</div>' +
+                '</td>' +
+              '</tr>'
+            );
+          }).join("") +
+          '</tbody></table></div>';
+
+    return (
+      '<div class="toolbar-row no-print">' +
+        '<div style="font-size:12.5px;color:var(--text-secondary)">Approved candidates are saved permanently in <strong>Current Students</strong> and moved out of <strong>Pending Applications</strong>.</div>' +
+        '<div class="search-box">' + ICONS.search +
+          '<input type="search" placeholder="Search selected students..." value="' + esc(searches.applicants) + '" data-search="applicants" />' +
+        '</div>' +
+      '</div>' +
+      '<div class="surface-card no-print">' + tableHtml + '</div>'
+    );
   }
 
   function buildDonutSvg(segments, total) {
@@ -1428,7 +1791,7 @@
                 '<td><input type="checkbox" data-sel-row="' + rKey + '"' + (isSel ? " checked" : "") + ' /></td>' +
                 '<td style="cursor:pointer" data-act="app-open-dossier" data-idx="' + idx + '">' +
                   '<div class="person-cell">' +
-                    renderAvatarSm({ name: a.name, photo: avatarSrc }) +
+                    renderAvatarSm({ name: a.name, photo: avatarSrc }, a.photoDriveId) +
                     '<div>' +
                       '<div class="person-name">' + esc(a.name) + (imported ? ' <span class="badge badge-ok" style="margin-left:4px">Selected &#10003;</span>' : "") + '</div>' +
                       '<div class="person-sub">' + esc(a.timestamp ? a.timestamp.split(" ")[0] : "") + (a.email ? (" · " + esc(a.email)) : "") + '</div>' +
@@ -1464,7 +1827,10 @@
                       ? '<button type="button" class="btn btn-sm" data-act="app-open-dossier" data-idx="' + idx + '">View</button>'
                       : '<button type="button" class="btn btn-sm btn-primary" data-act="app-import-one" data-idx="' + idx + '">Add to Lab</button>') +
                     (!imported
-                      ? '<button type="button" class="btn btn-sm" data-act="app-toggle-archive" data-idx="' + idx + '" title="' + (archived ? "Restore Applicant" : "Archive Unselected") + '">' + (archived ? "Restore" : "Archive") + '</button>'
+                      ? '<button type="button" class="btn btn-sm" data-act="app-toggle-archive" data-idx="' + idx + '" title="' + (archived ? "Restore to Pending" : "Move to Archived") + '">' + (archived ? "Restore" : "Archive") + '</button>'
+                      : "") +
+                    (archived && state.googleSheetApiUrl && !isSampleApplicantsMode
+                      ? '<button type="button" class="btn btn-sm btn-danger" data-act="app-delete-sheet-one" data-idx="' + idx + '" title="Permanently delete from Google Sheet &amp; Google Form">&#10005;</button>'
                       : "") +
                   '</div>' +
                 '</td>' +
@@ -1480,6 +1846,7 @@
             '<button type="button" class="seg-btn' + (applicantSort === "newest" ? " active" : "") + '" data-act="app-set-sort" data-sort="newest">Newest First</button>' +
             '<button type="button" class="seg-btn' + (applicantSort === "cgpa" ? " active" : "") + '" data-act="app-set-sort" data-sort="cgpa">Highest CGPA First</button>' +
           '</div>' +
+          '<button type="button" class="f-pill' + (applicantHighCgpaOnly ? " active" : "") + '" data-act="app-toggle-high-cgpa" title="Show only applicants with CGPA 3.50 or above">CGPA &ge; 3.50</button>' +
           '<button type="button" class="btn btn-sm" data-act="app-print-list">Print / Save PDF List</button>' +
         '</div>' +
         '<div class="search-box">' + ICONS.search +
@@ -1530,11 +1897,21 @@
   }
 
   function buildApplicantsView() {
+    if (loadedApplicants.length && !isSampleApplicantsMode) {
+      setTimeout(pumpApplicantThumbnails, 20);
+    }
     var hasUrl = Boolean(String(state.googleSheetApiUrl || "").trim());
-    var settingsOpen = showSheetSettings || (!hasUrl && !loadedApplicants.length);
+    var selectedHistList = getCombinedSelectedHistory();
+    var hasAnyData = loadedApplicants.length > 0 || selectedHistList.length > 0;
+    var settingsOpen = showSheetSettings || (!hasUrl && !hasAnyData);
     var years = collectApplicantYears();
-    var filteredEntries = getFilteredApplicantEntries({ applySort: true });
+
+    if (applicantSubTab === "records") applicantSubTab = "pending";
+
+    var pendingTotal = loadedApplicants.filter(function (a) { return !isApplicantImported(a) && !isApplicantArchived(a); }).length;
     var archivedTotal = loadedApplicants.filter(isApplicantArchived).length;
+    var selectedTotal = selectedHistList.length;
+    var filteredEntries = getFilteredApplicantEntries({ applySort: true });
 
     var settingsHtml = !settingsOpen ? "" :
       '<div class="surface-card no-print" style="border-left:4px solid var(--brand-teal)">' +
@@ -1542,7 +1919,7 @@
           '<h2>Google Form &rarr; Google Sheet Live Connection</h2>' +
           '<div style="display:flex;gap:6px">' +
             '<button type="button" class="btn btn-sm" data-act="app-script-help">1-Time Apps Script Code</button>' +
-            (hasUrl || loadedApplicants.length ? '<button type="button" class="btn btn-sm" data-act="app-toggle-settings">Hide</button>' : "") +
+            (hasUrl || hasAnyData ? '<button type="button" class="btn btn-sm" data-act="app-toggle-settings">Hide</button>' : "") +
           '</div>' +
         '</div>' +
         '<div class="surface-card-body" style="padding:14px 18px">' +
@@ -1556,6 +1933,10 @@
               '<input type="password" class="inp" placeholder="Leave blank unless set in SECRET_KEY" value="' + esc(state.googleSheetApiKey || "") + '" data-bind="googleSheetApiKey" />' +
             '</div>' +
           '</div>' +
+          '<label class="chk-inline" style="margin-top:10px;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);cursor:pointer">' +
+            '<input type="checkbox" data-bind-bool="autoRemoveApprovedFromSheet"' + (state.autoRemoveApprovedFromSheet !== false ? " checked" : "") + ' />' +
+            '<span><strong>Auto-delete approved students from Google Form &amp; Google Sheet</strong> <span style="color:var(--text-muted)">(keeps Form &amp; Sheet clean after saving to Current Students; uncheck during dry-run testing)</span></span>' +
+          '</label>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
             '<button type="button" class="btn btn-sm btn-primary" data-act="app-fetch-sheet"' + (sheetFetching ? " disabled" : "") + '>' + (sheetFetching ? "Syncing Sheet..." : "Save &amp; Sync Live Sheet") + '</button>' +
             '<button type="button" class="btn btn-sm" data-act="app-upload-csv">Upload Google Form .CSV</button>' +
@@ -1572,7 +1953,7 @@
       '</div>';
 
     var bodyContent = "";
-    if (!loadedApplicants.length) {
+    if (!hasAnyData) {
       bodyContent =
         '<div class="surface-card no-print">' +
           '<div class="empty-box">' +
@@ -1586,15 +1967,22 @@
             '</div>' +
           '</div>' +
         '</div>';
+    } else if (applicantSubTab === "selected") {
+      bodyContent = buildSelectedApplicantsSubView();
     } else {
+      var poolMatcher = function (a) {
+        return applicantSubTab === "archived"
+          ? isApplicantArchived(a)
+          : (!isApplicantImported(a) && !isApplicantArchived(a));
+      };
       var filterBarHtml =
         '<div class="surface-card no-print" style="margin-bottom:16px">' +
           '<div class="surface-card-body" style="padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">' +
             '<div class="filter-pills">' +
-              '<button type="button" class="f-pill' + (applicantLevelFilter === "all" ? " active" : "") + '" data-act="app-set-level" data-level="all">All Levels <span class="cnt">' + loadedApplicants.filter(function (a) { return applicantStatusFilter === "archived" ? isApplicantArchived(a) : !isApplicantArchived(a); }).length + '</span></button>' +
+              '<button type="button" class="f-pill' + (applicantLevelFilter === "all" ? " active" : "") + '" data-act="app-set-level" data-level="all">All Levels <span class="cnt">' + loadedApplicants.filter(poolMatcher).length + '</span></button>' +
               APPLICANT_LEVEL_GROUPS.map(function (lg) {
                 var cnt = loadedApplicants.filter(function (a) {
-                  return a.levelGroup === lg.key && (applicantStatusFilter === "archived" ? isApplicantArchived(a) : !isApplicantArchived(a));
+                  return a.levelGroup === lg.key && poolMatcher(a);
                 }).length;
                 return '<button type="button" class="f-pill' + (applicantLevelFilter === lg.key ? " active" : "") + '" data-act="app-set-level" data-level="' + esc(lg.key) + '">' + esc(lg.label) + ' <span class="cnt">' + cnt + '</span></button>';
               }).join("") +
@@ -1606,12 +1994,6 @@
                 years.map(function (y) {
                   return '<option value="' + esc(y) + '"' + (applicantYearFilter === y ? " selected" : "") + '>Intake ' + esc(y) + '</option>';
                 }).join("") +
-              '</select>' +
-              '<select class="sel" id="sel-app-status" style="width:auto;height:30px;padding:0 10px;font-size:12px">' +
-                '<option value="active"' + (applicantStatusFilter === "active" ? " selected" : "") + '>All Active</option>' +
-                '<option value="pending"' + (applicantStatusFilter === "pending" ? " selected" : "") + '>Not Yet Selected</option>' +
-                '<option value="selected"' + (applicantStatusFilter === "selected" ? " selected" : "") + '>Selected (In Lab)</option>' +
-                '<option value="archived"' + (applicantStatusFilter === "archived" ? " selected" : "") + '>Archived (' + archivedTotal + ')</option>' +
               '</select>' +
             '</div>' +
           '</div>' +
@@ -1629,13 +2011,17 @@
       '<div class="view-head no-print">' +
         '<div>' +
           '<h1>Form Applicants &amp; Lab Head Analytics</h1>' +
-          '<p>Level-wise visual charts, ranked student CGPAs, full application reader, and 1-click final onboarding.</p>' +
+          '<p>Evaluate pending applications, compare CGPAs &amp; skills, and onboard selected students cleanly into Current Students.</p>' +
         '</div>' +
         '<div class="view-actions">' +
-          (loadedApplicants.length
+          (hasAnyData
             ? '<div class="subtab-bar">' +
+                '<button type="button" class="subtab-btn' + (applicantSubTab === "pending" ? " active" : "") + '" data-act="app-subtab" data-tab="pending">Pending (' + pendingTotal + ')</button>' +
                 '<button type="button" class="subtab-btn' + (applicantSubTab === "analytics" ? " active" : "") + '" data-act="app-subtab" data-tab="analytics">Visual Analytics</button>' +
-                '<button type="button" class="subtab-btn' + (applicantSubTab === "records" ? " active" : "") + '" data-act="app-subtab" data-tab="records">Applicant Records (' + filteredEntries.length + ')</button>' +
+                '<button type="button" class="subtab-btn' + (applicantSubTab === "selected" ? " active" : "") + '" data-act="app-subtab" data-tab="selected">Selected (' + selectedTotal + ')</button>' +
+                (archivedTotal > 0 || applicantSubTab === "archived"
+                  ? '<button type="button" class="subtab-btn' + (applicantSubTab === "archived" ? " active" : "") + '" data-act="app-subtab" data-tab="archived">Archived (' + archivedTotal + ')</button>'
+                  : "") +
               '</div>'
             : "") +
           (hasUrl ? '<button type="button" class="btn" data-act="app-fetch-sheet"' + (sheetFetching ? " disabled" : "") + '>' + (sheetFetching ? "Syncing..." : "Refresh") + '</button>' : "") +
@@ -1755,7 +2141,7 @@
       '<div class="view-head">' +
         '<div>' +
           '<h1>Current Students</h1>' +
-          '<p>Tick rows to batch-promote cohorts (Level 3 &rarr; Level 4 &rarr; M.S. Reading / Lab Head Approval). ' +
+          '<p>Tick the checkbox on any student row to promote their level or graduate them to Alumni. ' +
             '<span class="badge ' + (phdActiveCnt > 0 ? "badge-ok" : "") + '" style="margin-left:4px">' +
               (phdActiveCnt > 0 ? ("Ph.D. Visible (" + phdActiveCnt + ")") : "Ph.D. Auto-Hidden (0)") +
             '</span>' +
@@ -2628,8 +3014,8 @@
 
       '<div class="photo-studio-card">' +
         (avatarSrc
-          ? '<img id="dos-avatar-img" class="photo-studio-preview" src="' + esc(avatarSrc) + '" alt="' + esc(app.name) + '" />'
-          : '<span id="dos-avatar-img" class="photo-studio-preview">' + esc(Gen.smartInitials(app.name)) + '</span>') +
+          ? '<img id="dos-avatar-img" class="photo-studio-preview" src="' + esc(avatarSrc) + '" alt="' + esc(app.name) + '" data-person-name="' + esc(app.name) + '"' + (app.photoDriveId ? ' data-drive-avatar="' + esc(app.photoDriveId) + '"' : "") + ' />'
+          : '<span id="dos-avatar-img" class="photo-studio-preview" data-person-name="' + esc(app.name) + '"' + (app.photoDriveId ? ' data-drive-avatar="' + esc(app.photoDriveId) + '"' : "") + '>' + esc(Gen.smartInitials(app.name)) + '</span>') +
         '<div style="flex:1;min-width:0">' +
           '<div style="font-weight:700;font-size:15px;color:var(--text-primary)">' + esc(app.name) + '</div>' +
           '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px">' + esc(app.track || "") + (app.levelSemester ? (" · " + esc(app.levelSemester)) : "") + '</div>' +
@@ -2706,21 +3092,11 @@
           $("dos-btn-next").addEventListener("click", function () { openApplicantDossierSheet(nextIdx); });
         }
 
-        /* Background-load Google Drive portrait preview if available */
+        /* Background-load Google Drive portrait preview if not yet cached */
         if (!avatarSrc && app.photoDriveId && state.googleSheetApiUrl) {
-          Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, app.photoDriveId)
+          Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, app.photoDriveId, true)
             .then(function (dataUri) {
-              applicantDriveThumbCache[app.photoDriveId] = dataUri;
-              var el = $("dos-avatar-img");
-              if (el && el.parentNode) {
-                var img = document.createElement("img");
-                img.id = "dos-avatar-img";
-                img.className = "photo-studio-preview";
-                img.src = dataUri;
-                img.alt = app.name;
-                el.parentNode.replaceChild(img, el);
-              }
-              if (activeView === "applicants") renderStage();
+              return cacheAndApplyDriveThumb(app.photoDriveId, dataUri, false);
             })
             .catch(function () {});
         }
@@ -2848,7 +3224,7 @@
           ? '<img id="sheet-avatar-img" class="photo-studio-preview" src="' + esc(previewPhotoUrl) + '" alt="' + esc(person.name) + '" />'
           : '<span id="sheet-avatar-img" class="photo-studio-preview">' + esc(Gen.smartInitials(person.name)) + '</span>') +
         '<div style="flex:1;min-width:0">' +
-          '<div style="font-weight:700;font-size:13px;color:var(--text-primary)">Circular Portrait (240 &times; 240 px)</div>' +
+          '<div style="font-weight:700;font-size:13px;color:var(--text-primary)">Card Portrait (240 &times; 240 px)</div>' +
           '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:7px">Upload &amp; crop new photo or pick from <code>photos/</code></div>' +
           '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
             '<button type="button" class="btn btn-sm btn-primary" id="sheet-btn-crop">Upload &amp; Crop</button>' +
@@ -2900,13 +3276,13 @@
 
       '<div class="field">' +
         '<label>Direct Portrait URL</label>' +
-        '<input type="text" class="inp" id="sheet-p-photo" value="' + esc(person.photo || "") + '" placeholder="https://nextgen-rasel.github.io/nextgen-lab-admin/photos/..." />' +
+        '<input type="text" class="inp" id="sheet-p-photo" value="' + esc(person.photo || "") + '" placeholder="https://raw.githubusercontent.com/NextGen-Rasel/nextgen-lab-admin/main/photos/..." />' +
       '</div>';
 
     var footHtml =
       '<button type="button" class="btn btn-danger" id="sheet-btn-delete">Delete</button>' +
       '<div style="display:flex;gap:8px">' +
-        (isStudent ? '<button type="button" class="btn" id="sheet-btn-send-approval" title="Graduate & send to Lab Head Approval">Graduate &rarr; Approval</button>' : "") +
+        (isStudent ? '<button type="button" class="btn" id="sheet-btn-send-approval" title="Send graduated student to Lab Head Alumni Approval">Graduate to Alumni</button>' : "") +
         '<button type="button" class="btn btn-primary" data-sheet-close="1">Done</button>' +
       '</div>';
 
@@ -3970,22 +4346,42 @@
       height: 240,
       onComplete: function (cdnUrl) {
         applicantPhotoOverrides[aIdx] = cdnUrl;
-        renderStage();
-        showToast("Applicant 240x240 portrait ready.");
+        if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
+        state.applicantPortraits[applicantUniqueKey(appObj)] = cdnUrl;
+        /* Also update matching student record if already imported */
+        var nmLow = String(appObj.name || "").trim().toLowerCase();
+        var emLow = String(appObj.email || "").trim().toLowerCase();
+        STUDENT_COHORTS.forEach(function (c) {
+          (state.students[c.key] || []).forEach(function (stu) {
+            if (!stu) return;
+            if ((emLow && String(stu.email || "").trim().toLowerCase() === emLow) ||
+                (nmLow && String(stu.name || "").trim().toLowerCase() === nmLow)) {
+              stu.photo = cdnUrl;
+            }
+          });
+        });
+        commitChange();
+        showToast("Applicant 240x240 portrait saved.");
         if (typeof afterDone === "function") afterDone(cdnUrl);
       }
     };
-    var cached = appObj.photoDriveId && applicantDriveThumbCache[appObj.photoDriveId];
-    if (cached) {
-      Cropper.openFromImageSource(cached, cropOpts);
+    var fullCached = appObj.photoDriveId && applicantFullDriveCache[appObj.photoDriveId];
+    var thumbCached = appObj.photoDriveId && applicantDriveThumbCache[appObj.photoDriveId];
+    if (fullCached) {
+      Cropper.openFromImageSource(fullCached, cropOpts);
     } else if (appObj.photoDriveId && state.googleSheetApiUrl) {
-      showToast("Loading portrait from Google Drive...");
-      Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, appObj.photoDriveId)
+      showToast("Loading full-resolution portrait from Google Drive...");
+      Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, appObj.photoDriveId, false)
         .then(function (dataUri) {
-          applicantDriveThumbCache[appObj.photoDriveId] = dataUri;
+          cacheAndApplyDriveThumb(appObj.photoDriveId, dataUri, true);
           Cropper.openFromImageSource(dataUri, cropOpts);
         })
-        .catch(function () { Cropper.openFilePicker(cropOpts); });
+        .catch(function () {
+          if (thumbCached) Cropper.openFromImageSource(thumbCached, cropOpts);
+          else Cropper.openFilePicker(cropOpts);
+        });
+    } else if (thumbCached) {
+      Cropper.openFromImageSource(thumbCached, cropOpts);
     } else {
       Cropper.openFilePicker(cropOpts);
     }
@@ -3995,22 +4391,39 @@
     if (applicantPhotoOverrides[idx]) {
       return Promise.resolve(applicantPhotoOverrides[idx]);
     }
-    var cached = app.photoDriveId && applicantDriveThumbCache[app.photoDriveId];
-    if (cached) {
-      return Cropper.autoConvertAndHostPortrait(cached, app.name)
+    var uKey = applicantUniqueKey(app);
+    if (state.applicantPortraits && state.applicantPortraits[uKey]) {
+      return Promise.resolve(state.applicantPortraits[uKey]);
+    }
+    var fullCached = app.photoDriveId && applicantFullDriveCache[app.photoDriveId];
+    var thumbCached = app.photoDriveId && applicantDriveThumbCache[app.photoDriveId];
+    if (fullCached) {
+      return Cropper.autoConvertAndHostPortrait(fullCached, app.name)
         .then(function (res) { applicantPhotoOverrides[idx] = res.url; return res.url; })
         .catch(function () { return ""; });
     }
     if (app.photoDriveId && state.googleSheetApiUrl) {
-      return Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, app.photoDriveId)
+      return Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, app.photoDriveId, false)
         .then(function (dataUri) {
-          applicantDriveThumbCache[app.photoDriveId] = dataUri;
+          cacheAndApplyDriveThumb(app.photoDriveId, dataUri, true);
           return Cropper.autoConvertAndHostPortrait(dataUri, app.name);
         })
         .then(function (res) {
           applicantPhotoOverrides[idx] = res.url;
           return res.url;
         })
+        .catch(function () {
+          if (thumbCached) {
+            return Cropper.autoConvertAndHostPortrait(thumbCached, app.name)
+              .then(function (res2) { applicantPhotoOverrides[idx] = res2.url; return res2.url; })
+              .catch(function () { return ""; });
+          }
+          return "";
+        });
+    }
+    if (thumbCached) {
+      return Cropper.autoConvertAndHostPortrait(thumbCached, app.name)
+        .then(function (res) { applicantPhotoOverrides[idx] = res.url; return res.url; })
         .catch(function () { return ""; });
     }
     return Promise.resolve("");
@@ -4043,7 +4456,12 @@
       });
     })).then(function (resolved) {
       var importedCnt = 0;
+      var removedFromSheetQueue = [];
+      var removedIdxMap = {};
       var overrideCoh = (forcedCohort && forcedCohort !== "auto" && state.students[forcedCohort]) ? forcedCohort : "";
+      if (!Array.isArray(state.selectedApplicantsHistory)) state.selectedApplicantsHistory = [];
+      var todayStr = new Date().toISOString().slice(0, 10);
+
       resolved.forEach(function (item) {
         var idx = item.idx;
         var a = loadedApplicants[idx];
@@ -4068,18 +4486,66 @@
         });
 
         var uKey = applicantUniqueKey(a);
+        if (item.photoUrl) {
+          if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
+          state.applicantPortraits[uKey] = item.photoUrl;
+        }
         if (state.importedApplicants.indexOf(uKey) === -1) {
           state.importedApplicants.push(uKey);
         }
+
+        /* Save permanent selection history in lab-data.json so Selected tab stays complete even after Google Form/Sheet deletion */
+        var emLow = String(a.email || "").trim().toLowerCase();
+        var nmLow = String(a.name || "").trim().toLowerCase();
+        var alreadyHist = state.selectedApplicantsHistory.some(function (h) {
+          return (emLow && String(h.email || "").trim().toLowerCase() === emLow) ||
+                 (nmLow && String(h.name || "").trim().toLowerCase() === nmLow);
+        });
+        if (!alreadyHist) {
+          state.selectedApplicantsHistory.unshift({
+            name: a.name || "",
+            email: a.email || "",
+            phone: a.phone || "",
+            studentId: a.studentId || "",
+            regNo: a.regNo || "",
+            track: a.track || "",
+            levelSemester: a.levelSemester || "",
+            cgpa: a.numericCgpa != null ? a.numericCgpa.toFixed(2) : (a.cgpa || ""),
+            researchInterest: a.researchInterest || "",
+            skills: a.cleanedSkills || a.skills || "",
+            cohortKey: coh,
+            selectedAt: todayStr,
+            photo: item.photoUrl || "",
+            photoDriveId: a.photoDriveId || ""
+          });
+        }
+
         /* Remove from archived if previously archived */
         var archPos = (state.archivedApplicants || []).indexOf(uKey);
         if (archPos !== -1) state.archivedApplicants.splice(archPos, 1);
+
+        if (state.autoRemoveApprovedFromSheet !== false && !isSampleApplicantsMode && state.googleSheetApiUrl) {
+          removedFromSheetQueue.push(Cloud.clone(a));
+          removedIdxMap[idx] = true;
+        }
         importedCnt++;
       });
 
+      if (removedFromSheetQueue.length) {
+        loadedApplicants = loadedApplicants.filter(function (_, i) { return !removedIdxMap[i]; });
+        applicantTargetOverrides = {};
+        /* Sequentially delete approved student application(s) from Google Sheet & Google Form */
+        var delChain = Promise.resolve();
+        removedFromSheetQueue.forEach(function (appCopy) {
+          delChain = delChain.then(function () {
+            return Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, appCopy);
+          });
+        });
+      }
+
       clearBulkSelection();
       commitChange();
-      showToast("Added " + importedCnt + " confirmed student(s) to Current Students.", true);
+      showToast("Added " + importedCnt + " student(s) to Current Students & moved to Selected tab.", true);
       return importedCnt;
     });
   }
@@ -4631,12 +5097,16 @@
         renderStage();
       } else if (act === "app-inspect-level") {
         applicantLevelFilter = actEl.getAttribute("data-level") || "all";
-        applicantSubTab = "records";
+        applicantSubTab = "pending";
         clearBulkSelection();
         renderStage();
         triggerStageAnimation();
       } else if (act === "app-set-sort") {
         applicantSort = actEl.getAttribute("data-sort") || "newest";
+        renderStage();
+      } else if (act === "app-toggle-high-cgpa") {
+        applicantHighCgpaOnly = !applicantHighCgpaOnly;
+        clearBulkSelection();
         renderStage();
       } else if (act === "app-print-list") {
         window.print();
@@ -4670,12 +5140,53 @@
           "function doGet(e) {\n" +
           "  var params = (e && e.parameter) || {};\n" +
           '  if (SECRET_KEY && params.key !== SECRET_KEY) return jsonOut({ ok: false, error: "Invalid access key." });\n' +
+          "  if (params.action === 'removeApplicant') {\n" +
+          "    var tEm = String(params.email||'').trim().toLowerCase(), tId = String(params.studentId||'').trim().toLowerCase(), tNm = String(params.name||'').trim().toLowerCase();\n" +
+          "    var shD = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0], vs = shD.getDataRange().getDisplayValues(), rmR = 0, rmF = 0;\n" +
+          "    if (vs && vs.length >= 2) {\n" +
+          "      var hs = vs[0].map(function(h){ return String(h||'').trim().toLowerCase(); });\n" +
+          "      function fc(ks){ for(var k=0;k<ks.length;k++){ for(var c=0;c<hs.length;c++){ if(hs[c].indexOf(ks[k])!==-1) return c; } } return -1; }\n" +
+          "      var ce = fc(['email']), ci = fc(['student id']), cn = fc(['full name','name']);\n" +
+          "      for (var rr = vs.length - 1; rr >= 1; rr--) {\n" +
+          "        var re = ce>=0?String(vs[rr][ce]||'').trim().toLowerCase():'', ri = ci>=0?String(vs[rr][ci]||'').trim().toLowerCase():'', rn = cn>=0?String(vs[rr][cn]||'').trim().toLowerCase():'';\n" +
+          "        if ((tEm && re === tEm) || (tId && ri === tId) || (!tEm && !tId && tNm && rn === tNm)) { shD.deleteRow(rr + 1); rmR++; }\n" +
+          "      }\n" +
+          "    }\n" +
+          "    try {\n" +
+          "      var fUrl = shD.getFormUrl();\n" +
+          "      if (fUrl) {\n" +
+          "        var fm = FormApp.openByUrl(fUrl), rs = fm.getResponses();\n" +
+          "        for (var fi = rs.length - 1; fi >= 0; fi--) {\n" +
+          "          var fr = rs[fi], fe = String(fr.getRespondentEmail()||'').trim().toLowerCase(), im = false, its = fr.getItemResponses();\n" +
+          "          for (var ii = 0; ii < its.length; ii++) { var a2 = String(its[ii].getResponse()||'').trim().toLowerCase(); if (a2 && ((tEm && a2===tEm) || (tId && a2===tId))) { im = true; break; } }\n" +
+          "          if ((tEm && fe === tEm) || im) { fm.deleteResponse(fr.getId()); rmF++; }\n" +
+          "        }\n" +
+          "      }\n" +
+          "    } catch (eF) {}\n" +
+          "    return jsonOut({ ok: true, removedRows: rmR, removedFormResponses: rmF });\n" +
+          "  }\n" +
+          "  if (params.thumbIds) {\n" +
+          "    var ids = String(params.thumbIds).split(',').map(function(s){ return s.trim(); }).filter(Boolean).slice(0, 15);\n" +
+          "    var thumbs = {};\n" +
+          "    for (var t = 0; t < ids.length; t++) {\n" +
+          "      try {\n" +
+          "        var tf = DriveApp.getFileById(ids[t]);\n" +
+          "        var tb = tf.getThumbnail();\n" +
+          "        if (!tb && tf.getSize() <= 900000) tb = tf.getBlob();\n" +
+          "        if (tb) thumbs[ids[t]] = 'data:' + (tb.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(tb.getBytes());\n" +
+          "      } catch (e2) {}\n" +
+          "    }\n" +
+          "    return jsonOut({ ok: true, thumbs: thumbs });\n" +
+          "  }\n" +
           "  if (params.photoId) {\n" +
           "    try {\n" +
           "      var file = DriveApp.getFileById(params.photoId);\n" +
-          '      var mime = file.getMimeType() || "image/jpeg";\n' +
-          "      var b64 = Utilities.base64Encode(file.getBlob().getBytes());\n" +
-          '      return jsonOut({ ok: true, dataUri: "data:" + mime + ";base64," + b64 });\n' +
+          "      var mime = String(file.getMimeType() || 'image/jpeg').toLowerCase();\n" +
+          "      var useThumb = params.thumb === '1' || mime.indexOf('heic') !== -1 || mime.indexOf('heif') !== -1 || file.getSize() > 3000000;\n" +
+          "      var blob = useThumb ? (file.getThumbnail() || file.getBlob()) : file.getBlob();\n" +
+          "      var outMime = blob.getContentType() || mime || 'image/jpeg';\n" +
+          "      var b64 = Utilities.base64Encode(blob.getBytes());\n" +
+          '      return jsonOut({ ok: true, dataUri: "data:" + outMime + ";base64," + b64 });\n' +
           "    } catch (err) { return jsonOut({ ok: false, error: err.message }); }\n" +
           "  }\n" +
           "  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];\n" +
@@ -4683,13 +5194,14 @@
           "  if (!values || values.length < 2) return jsonOut({ ok: true, applicants: [] });\n" +
           "  var headers = values[0].map(function(h){ return String(h || '').trim().toLowerCase(); });\n" +
           "  function col(kws){ for (var k=0;k<kws.length;k++){ for (var c=0;c<headers.length;c++){ if (headers[c].indexOf(kws[k])!==-1) return c; } } return -1; }\n" +
-          "  var cTime=col(['timestamp']), cEmail=col(['email']), cName=col(['full name','name']), cPhone=col(['mobile','whatsapp','phone']), cRg=col(['researchgate']), cGs=col(['scholar']), cTrack=col(['program track','applying']), cSid=col(['student id']), cReg=col(['registration']), cLevel=col(['level','semester']), cCgpa=col(['cgpa']), cArea=col(['research interest','preferred research']), cSkills=col(['skills']), cExp=col(['previous experience']), cMotiv=col(['why do you want','motivation']), cCv=col(['cv','resume']), cPhoto=col(['portrait','photo']);\n" +
+          "  var cTime=col(['timestamp']), cEmail=col(['email']), cName=col(['full name','name']), cPhone=col(['mobile','whatsapp','phone']), cRg=col(['researchgate']), cGs=col(['scholar']), cTrack=col(['program track','applying']), cSid=col(['student id']), cReg=col(['registration']), cLevel=col(['level','semester']), cCgpa=col(['cgpa']), cArea=col(['research interest','preferred research']), cSkills=col(['skills']), cExp=col(['previous experience']), cMotiv=col(['why do you want','motivation']), cCv=col(['cv','resume']), cPhoto=col(['portrait','photo','image','picture','headshot','avatar']);\n" +
           "  function v(r,i){ return i>=0 && i<r.length ? String(r[i]||'').trim() : ''; }\n" +
+          "  function did(u){ var s=String(u||'').trim(); if(!s) return ''; var mq=s.match(/[?&]id=([-\\w]{20,})/); if(mq) return mq[1]; var mp=s.match(/\\/d\\/([-\\w]{20,})/); if(mp) return mp[1]; var ma=s.match(/[-\\w]{25,}/); return ma?ma[0]:''; }\n" +
           "  var out = [];\n" +
           "  for (var r = values.length - 1; r >= 1; r--) {\n" +
           "    var row = values[r], nm = v(row, cName); if (!nm) continue;\n" +
-          "    var pUrl = v(row, cPhoto), dm = pUrl.match(/[-\\w]{25,}/);\n" +
-          "    out.push({ rowNumber:r+1, timestamp:v(row,cTime), name:nm, email:v(row,cEmail), phone:v(row,cPhone), rgUrl:v(row,cRg), scholarUrl:v(row,cGs), track:v(row,cTrack), studentId:v(row,cSid), regNo:v(row,cReg), levelSemester:v(row,cLevel), cgpa:v(row,cCgpa), researchInterest:v(row,cArea), skills:v(row,cSkills), experience:v(row,cExp), motivation:v(row,cMotiv), cvUrl:v(row,cCv), photoDriveUrl:pUrl, photoDriveId:dm?dm[0]:'' });\n" +
+          "    var pUrl = v(row, cPhoto);\n" +
+          "    out.push({ rowNumber:r+1, timestamp:v(row,cTime), name:nm, email:v(row,cEmail), phone:v(row,cPhone), rgUrl:v(row,cRg), scholarUrl:v(row,cGs), track:v(row,cTrack), studentId:v(row,cSid), regNo:v(row,cReg), levelSemester:v(row,cLevel), cgpa:v(row,cCgpa), researchInterest:v(row,cArea), skills:v(row,cSkills), experience:v(row,cExp), motivation:v(row,cMotiv), cvUrl:v(row,cCv), photoDriveUrl:pUrl, photoDriveId:did(pUrl) });\n" +
           "  }\n" +
           "  return jsonOut({ ok: true, applicants: out });\n" +
           "}\n" +
@@ -4722,6 +5234,33 @@
         importApplicantIndices([parseInt(actEl.getAttribute("data-idx"), 10)]);
       } else if (act === "app-toggle-archive") {
         toggleArchiveApplicant(parseInt(actEl.getAttribute("data-idx"), 10));
+      } else if (act === "app-delete-sheet-one") {
+        var delAppIdx = parseInt(actEl.getAttribute("data-idx"), 10);
+        var delAppObj = loadedApplicants[delAppIdx];
+        if (!delAppObj) return;
+        if (!confirm("Permanently remove '" + delAppObj.name + "' from Google Sheet and Google Form?")) return;
+        loadedApplicants.splice(delAppIdx, 1);
+        renderRail();
+        renderStage();
+        Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, delAppObj)
+          .then(function () { showToast("Removed " + delAppObj.name + " from Google Form & Sheet."); });
+      } else if (act === "app-clean-sheet-selected") {
+        var cEm = actEl.getAttribute("data-email") || "";
+        var cSid = actEl.getAttribute("data-sid") || "";
+        var cNm = actEl.getAttribute("data-name") || "";
+        actEl.disabled = true;
+        actEl.textContent = "Cleaning...";
+        loadedApplicants = loadedApplicants.filter(function (la) {
+          var emMatch = cEm && String(la.email || "").trim().toLowerCase() === cEm.trim().toLowerCase();
+          var nmMatch = cNm && String(la.name || "").trim().toLowerCase() === cNm.trim().toLowerCase();
+          return !(emMatch || nmMatch);
+        });
+        renderRail();
+        Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, { email: cEm, studentId: cSid, name: cNm })
+          .then(function () {
+            renderStage();
+            showToast("Cleaned " + cNm + " from Google Form & Sheet.");
+          });
       } else if (act === "app-crop-photo") {
         launchApplicantCropper(parseInt(actEl.getAttribute("data-idx"), 10));
       } else if (act === "export-json") {
@@ -4857,7 +5396,42 @@
       }
     });
 
-    /* 6. Hidden File Inputs (JSON Restore & CSV Applicants) */
+    /* 6. Graceful Broken-Avatar Recovery (Retry raw.githubusercontent.com or Fall Back to Initials) */
+    document.addEventListener("error", function (e) {
+      var img = e.target;
+      if (!img || img.tagName !== "IMG") return;
+      var cls = img.className || "";
+      if (cls.indexOf("avatar-sm") === -1 && cls.indexOf("photo-studio-preview") === -1 && cls.indexOf("ngl-mavatar") === -1) return;
+
+      var curSrc = img.getAttribute("src") || "";
+      var ghMatch = curSrc.match(/^https:\/\/([a-z0-9-]+)\.github\.io\/([^/]+)\/photos\/([^?#]+)$/i);
+      if (ghMatch && !img.getAttribute("data-raw-retried")) {
+        img.setAttribute("data-raw-retried", "1");
+        img.src = "https://raw.githubusercontent.com/" + ghMatch[1] + "/" + ghMatch[2] + "/main/photos/" + ghMatch[3];
+        return;
+      }
+
+      if (img.parentNode) {
+        var nm = img.getAttribute("data-person-name") || img.getAttribute("alt") || "";
+        if (cls.indexOf("ngl-mavatar") !== -1) {
+          var mono = document.createElement("div");
+          mono.className = "ngl-mmono";
+          mono.textContent = Gen.smartInitials(nm);
+          img.parentNode.replaceChild(mono, img);
+        } else {
+          var sp = document.createElement("span");
+          if (img.id) sp.id = img.id;
+          sp.className = cls;
+          sp.setAttribute("data-person-name", nm);
+          var did = img.getAttribute("data-drive-avatar");
+          if (did) sp.setAttribute("data-drive-avatar", did);
+          sp.textContent = Gen.smartInitials(nm);
+          img.parentNode.replaceChild(sp, img);
+        }
+      }
+    }, true);
+
+    /* 7. Hidden File Inputs (JSON Restore & CSV Applicants) */
     $("hidden-json-file-input").addEventListener("change", function (e) {
       var f = e.target.files && e.target.files[0];
       if (!f) return;
