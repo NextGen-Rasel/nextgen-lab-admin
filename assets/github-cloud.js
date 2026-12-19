@@ -152,7 +152,10 @@
     if (!Array.isArray(parsed.pendingAlumni)) parsed.pendingAlumni = [];
     if (!Array.isArray(parsed.importedApplicants)) parsed.importedApplicants = [];
     if (!Array.isArray(parsed.selectedApplicantsHistory)) parsed.selectedApplicantsHistory = [];
-    if (typeof parsed.autoRemoveApprovedFromSheet !== "boolean") parsed.autoRemoveApprovedFromSheet = true;
+    if (typeof parsed.autoRemoveApprovedFromSheet !== "boolean") parsed.autoRemoveApprovedFromSheet = false;
+    if (/^(ghp_|github_pat_)/i.test(String(parsed.googleSheetApiKey || "").trim())) {
+      parsed.googleSheetApiKey = "";
+    }
     if (!Array.isArray(parsed.archivedApplicants)) parsed.archivedApplicants = [];
     if (!parsed.applicantPortraits || typeof parsed.applicantPortraits !== "object" || Array.isArray(parsed.applicantPortraits)) {
       parsed.applicantPortraits = {};
@@ -528,6 +531,57 @@
     });
   }
 
+  function deletePublicFileOnce(relPath, sha, commitMessage) {
+    var cleanPath = String(relPath || "").replace(/^\/+/, "");
+    var api = "https://api.github.com/repos/" + encodeURIComponent(cloud.owner) + "/" + encodeURIComponent(cloud.publicRepo) + "/contents/" + cleanPath;
+    return fetch(api, {
+      method: "DELETE",
+      headers: ghHeaders(cloud.token, true),
+      body: JSON.stringify({
+        message: commitMessage || ("Remove " + cleanPath),
+        sha: sha
+      })
+    }).then(function (r) {
+      if (r.status === 409) {
+        return fetch(api, { method: "GET", headers: ghHeaders(cloud.token, false), cache: "no-store" })
+          .then(function (g) { return g.ok ? g.json() : null; })
+          .then(function (ex) {
+            if (!ex || !ex.sha) return null;
+            return fetch(api, {
+              method: "DELETE",
+              headers: ghHeaders(cloud.token, true),
+              body: JSON.stringify({ message: commitMessage || ("Remove " + cleanPath), sha: ex.sha })
+            });
+          });
+      }
+      return r;
+    });
+  }
+
+  function clearAllPublicPhotos() {
+    if (!cloud.connected) return Promise.resolve(0);
+    var api = "https://api.github.com/repos/" + encodeURIComponent(cloud.owner) + "/" + encodeURIComponent(cloud.publicRepo) + "/contents/photos";
+    return fetch(api, { method: "GET", headers: ghHeaders(cloud.token, false), cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (items) {
+        if (!Array.isArray(items) || !items.length) return 0;
+        var files = items.filter(function (it) { return it && it.type === "file" && it.name && it.sha; });
+        var deleted = 0;
+        var chain = Promise.resolve();
+        files.forEach(function (f) {
+          chain = chain.then(function () {
+            var next = publicRepoWriteQueue.then(function () {
+              return deletePublicFileOnce("photos/" + f.name, f.sha, "Clean reset portrait (" + f.name + ")");
+            });
+            publicRepoWriteQueue = next.catch(function () {});
+            return next.then(function () { deleted++; }).catch(function () {});
+          });
+        });
+        return chain.then(function () { return deleted; });
+      })
+      .catch(function () { return 0; });
+  }
+
   function readSavedSession() {
     try {
       var s1 = sessionStorage.getItem(CLOUD_SESSION_KEY);
@@ -563,6 +617,7 @@
     pushPrivateState: pushPrivateState,
     publishLiveWebsite: publishLiveWebsite,
     uploadPublicPhoto: uploadPublicPhoto,
+    clearAllPublicPhotos: clearAllPublicPhotos,
     listPublicPhotos: listPublicPhotos,
     getPublicBaseUrl: getPublicBaseUrl,
     readSavedSession: readSavedSession,

@@ -1930,12 +1930,12 @@
             '</div>' +
             '<div class="field">' +
               '<label>Optional Sheet Passkey</label>' +
-              '<input type="password" class="inp" placeholder="Leave blank unless set in SECRET_KEY" value="' + esc(state.googleSheetApiKey || "") + '" data-bind="googleSheetApiKey" />' +
+              '<input type="text" autocomplete="off" spellcheck="false" class="inp" placeholder="Leave blank unless set in SECRET_KEY" value="' + esc(state.googleSheetApiKey || "") + '" data-bind="googleSheetApiKey" />' +
             '</div>' +
           '</div>' +
           '<label class="chk-inline" style="margin-top:10px;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);cursor:pointer">' +
-            '<input type="checkbox" data-bind-bool="autoRemoveApprovedFromSheet"' + (state.autoRemoveApprovedFromSheet !== false ? " checked" : "") + ' />' +
-            '<span><strong>Auto-delete approved students from Google Form &amp; Google Sheet</strong> <span style="color:var(--text-muted)">(keeps Form &amp; Sheet clean after saving to Current Students; uncheck during dry-run testing)</span></span>' +
+            '<input type="checkbox" data-bind-bool="autoRemoveApprovedFromSheet"' + (Boolean(state.autoRemoveApprovedFromSheet) ? " checked" : "") + ' />' +
+            '<span><strong>Auto-delete approved students from Google Form &amp; Google Sheet</strong> <span style="color:var(--text-muted)">(OFF during trial to protect real Sheet data; turn ON before delivering to Lab Head)</span></span>' +
           '</label>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
             '<button type="button" class="btn btn-sm btn-primary" data-act="app-fetch-sheet"' + (sheetFetching ? " disabled" : "") + '>' + (sheetFetching ? "Syncing Sheet..." : "Save &amp; Sync Live Sheet") + '</button>' +
@@ -2941,6 +2941,7 @@
             '<button type="button" class="btn" data-act="export-json">Download Master JSON</button>' +
             '<button type="button" class="btn" data-act="import-json">Restore JSON Backup</button>' +
             '<button type="button" class="btn" data-act="download-live-bundle">Download live-pages.json</button>' +
+            '<button type="button" class="btn btn-primary" data-act="clean-reset-records">Clean Reset Records (0 Data)</button>' +
             '<button type="button" class="btn btn-danger" data-act="reset-defaults">Factory Reset</button>' +
           '</div>' +
         '</div>' +
@@ -4524,7 +4525,7 @@
         var archPos = (state.archivedApplicants || []).indexOf(uKey);
         if (archPos !== -1) state.archivedApplicants.splice(archPos, 1);
 
-        if (state.autoRemoveApprovedFromSheet !== false && !isSampleApplicantsMode && state.googleSheetApiUrl) {
+        if (Boolean(state.autoRemoveApprovedFromSheet) && !isSampleApplicantsMode && state.googleSheetApiUrl) {
           removedFromSheetQueue.push(Cloud.clone(a));
           removedIdxMap[idx] = true;
         }
@@ -5275,12 +5276,73 @@
         var bundle = Gen.buildAllLivePagesPayload(state);
         downloadFile("live-pages.json", JSON.stringify(bundle), "application/json");
         showToast("Downloaded live-pages.json bundle.");
+      } else if (act === "clean-reset-records") {
+        if (!confirm("Clean-reset all Lab records (Students, Alumni, Approvals, Publications & Projects) to 0 while keeping your Google Form & Google Sheet links connected?\n\n(Your 19 real Google Sheet responses will NOT be modified or deleted.)")) return;
+        recordUndoSnapshot();
+        var keepSheetUrl = String(state.googleSheetApiUrl || "").trim();
+        var keepFormUrl = String((state.joinUs && state.joinUs.formUrl) || "https://forms.gle/nYPY1ksYWKHPp47H9").trim();
+        state.students.ra = [];
+        state.students.phd = [];
+        state.students.msResearch = [];
+        state.students.msReading = [];
+        state.students.ug4 = [];
+        state.students.ug3 = [];
+        state.alumni.phd = [];
+        state.alumni.phdCo = [];
+        state.alumni.ms = [];
+        state.alumni.msCo = [];
+        state.alumni.bsc = [];
+        state.pendingAlumni = [];
+        state.publications.intlJournals = [];
+        state.publications.localJournals = [];
+        state.publications.conferences = [];
+        state.publications.books = [];
+        state.projects.ongoing = [];
+        state.projects.completed = [];
+        state.importedApplicants = [];
+        state.selectedApplicantsHistory = [];
+        state.archivedApplicants = [];
+        state.applicantPortraits = {};
+        state.googleSheetApiUrl = keepSheetUrl;
+        state.googleSheetApiKey = "";
+        state.autoRemoveApprovedFromSheet = false;
+        if (state.joinUs) state.joinUs.formUrl = keepFormUrl;
+        clearBulkSelection();
+        applicantTargetOverrides = {};
+        applicantPhotoOverrides = {};
+        applicantSubTab = "pending";
+        if (window.NGLCropper && typeof window.NGLCropper.clearCachedPortraits === "function") {
+          window.NGLCropper.clearCachedPortraits();
+        }
+        commitChange();
+        showToast("Clean-reset complete (0 records). Cleaning GitHub photos & syncing Sheet...", true);
+        if (Cloud.clearAllPublicPhotos) {
+          Cloud.clearAllPublicPhotos().then(function (delCnt) {
+            if (delCnt > 0) showToast("Removed " + delCnt + " old photo(s) from GitHub /photos.");
+          });
+        }
+        if (keepSheetUrl) {
+          maybeAutoFetchGoogleSheet(true);
+        }
       } else if (act === "reset-defaults") {
         if (!confirm("Reset local workspace to factory defaults? (Undo will remain available)")) return;
         recordUndoSnapshot();
+        var preservedSheetUrl = String(state.googleSheetApiUrl || "").trim();
+        var preservedFormUrl = String((state.joinUs && state.joinUs.formUrl) || "").trim();
         state = Cloud.clone(Gen.DEFAULT_STATE);
+        if (preservedSheetUrl) state.googleSheetApiUrl = preservedSheetUrl;
+        if (preservedFormUrl && state.joinUs) state.joinUs.formUrl = preservedFormUrl;
+        clearBulkSelection();
+        applicantTargetOverrides = {};
+        applicantPhotoOverrides = {};
+        applicantSubTab = "pending";
+        if (window.NGLCropper && typeof window.NGLCropper.clearCachedPortraits === "function") {
+          window.NGLCropper.clearCachedPortraits();
+        }
         commitChange();
-        showToast("Reset to factory defaults.", true);
+        if (Cloud.clearAllPublicPhotos) Cloud.clearAllPublicPhotos();
+        if (preservedSheetUrl) maybeAutoFetchGoogleSheet(true);
+        showToast("Reset to clean defaults (Google links preserved).", true);
       }
     });
 
@@ -5289,6 +5351,9 @@
       var t = e.target;
       var bindPath = t.getAttribute("data-bind");
       if (bindPath) {
+        if (bindPath === "googleSheetApiKey" && /^(ghp_|github_pat_)/i.test(String(t.value || "").trim())) {
+          t.value = "";
+        }
         setByPath(state, bindPath, t.value);
         if (bindPath === "googleSheetApiUrl") sheetAutoFetched = false;
         commitChange({ rerenderStage: false });

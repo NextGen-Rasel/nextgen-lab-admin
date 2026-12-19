@@ -35,6 +35,13 @@
     return sessionPortraitMap[cdnUrl] || "";
   }
 
+  function clearCachedPortraits() {
+    sessionPortraitMap = {};
+    try {
+      localStorage.removeItem(LOCAL_PORTRAIT_CACHE_KEY);
+    } catch (e) {}
+  }
+
   loadPortraitCache();
 
   var activeImg = null;
@@ -345,6 +352,7 @@
     openFromImageSource: openFromImageSource,
     autoConvertAndHostPortrait: autoConvertAndHostPortrait,
     getCachedDataUri: getCachedDataUri,
+    clearCachedPortraits: clearCachedPortraits,
     closeModal: closeModal
   };
 })(window);

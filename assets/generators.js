@@ -10,7 +10,7 @@
     cleanSlateV2Applied: true,
     googleSheetApiUrl: "",
     googleSheetApiKey: "",
-    autoRemoveApprovedFromSheet: true,
+    autoRemoveApprovedFromSheet: false,
     importedApplicants: [],
     selectedApplicantsHistory: [],
     archivedApplicants: [],
@@ -1043,11 +1043,21 @@
     var base = String(publicBaseUrl || "https://nextgen-rasel.github.io/nextgen-lab-admin/").replace(/\/+$/, "") + "/";
     var staticHtml = generatePageHtml(state, pageKey);
     var safeKey = esc(pageKey);
-    var loader =
-      '<script>(function(){var d=document,s=d.createElement("script");s.src="' +
-      esc(base + "live-sync.js") +
-      '?v="+Math.floor(Date.now()/60000);s.async=true;d.body.appendChild(s);})();<\/script>'.replace("<\/script>", "</script>");
-    return ('<div id="ngl-live-root-' + safeKey + '" data-ngl-page="' + safeKey + '">' + staticHtml + "</div>" + loader).replace(/\r?\n/g, "");
+    var syncUrl = esc(base + "live-sync.js");
+    /* Nuxt/Vue v-html (innerHTML) on ngl.bau.edu.bd ignores <script> tags per HTML5 spec; a 0x0 data-URI <img> onload executes reliably on both initial render and SPA route switches while skipping Summernote (.note-editable) */
+    var onloadJs =
+      "if(!(this.closest&&this.closest('.note-editable,[contenteditable=true]'))){" +
+        "if(window.__NGL_SYNC_REFRESH__){window.__NGL_SYNC_REFRESH__();}" +
+        "else if(!document.getElementById('ngl-live-sync-js')){" +
+          "var s=document.createElement('script');s.id='ngl-live-sync-js';" +
+          "s.src='" + syncUrl + "?v='+Math.floor(Date.now()/20000);s.async=true;document.head.appendChild(s);" +
+        "}" +
+      "}";
+    var loaderImg =
+      '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" aria-hidden="true" ' +
+      'style="display:none!important;width:0!important;height:0!important;border:0!important;margin:0!important;padding:0!important;position:absolute!important;pointer-events:none!important" ' +
+      'onload="' + onloadJs + '" />';
+    return ('<div id="ngl-live-root-' + safeKey + '" data-ngl-page="' + safeKey + '">' + staticHtml + "</div>" + loaderImg).replace(/\r?\n/g, "");
   }
 
   function hashString(str) {
