@@ -152,7 +152,8 @@
     if (!Array.isArray(parsed.pendingAlumni)) parsed.pendingAlumni = [];
     if (!Array.isArray(parsed.importedApplicants)) parsed.importedApplicants = [];
     if (!Array.isArray(parsed.selectedApplicantsHistory)) parsed.selectedApplicantsHistory = [];
-    if (typeof parsed.autoRemoveApprovedFromSheet !== "boolean") parsed.autoRemoveApprovedFromSheet = false;
+    /* Permanent Master Backup Rule: Never auto-delete rows from Google Form or Google Sheet */
+    parsed.autoRemoveApprovedFromSheet = false;
     if (/^(ghp_|github_pat_)/i.test(String(parsed.googleSheetApiKey || "").trim())) {
       parsed.googleSheetApiKey = "";
     }
@@ -558,6 +559,67 @@
     });
   }
 
+  function extractPublicPhotoFilename(photoUrl) {
+    var s = String(photoUrl || "").trim();
+    if (!s || /^data:/i.test(s)) return "";
+    var m = s.match(/\/photos\/([a-z0-9._-]+\.(?:jpg|jpeg|png|webp))(?:[?#].*)?$/i);
+    if (m && m[1]) return m[1];
+    var m2 = s.match(/^photos\/([a-z0-9._-]+\.(?:jpg|jpeg|png|webp))(?:[?#].*)?$/i);
+    return (m2 && m2[1]) ? m2[1] : "";
+  }
+
+  function deletePublicPhotoByFilename(filename) {
+    var cleanName = String(filename || "").trim();
+    if (!cleanName || !cloud.connected) return Promise.resolve(false);
+    var relPath = "photos/" + cleanName;
+    var api = "https://api.github.com/repos/" + encodeURIComponent(cloud.owner) + "/" + encodeURIComponent(cloud.publicRepo) + "/contents/" + relPath;
+    var next = publicRepoWriteQueue.then(function () {
+      return fetch(api, { method: "GET", headers: ghHeaders(cloud.token, false), cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (ex) {
+          if (!ex || !ex.sha) return false;
+          return deletePublicFileOnce(relPath, ex.sha, "Remove replaced/unused portrait (" + cleanName + ")")
+            .then(function (dr) { return Boolean(dr && dr.ok); });
+        })
+        .catch(function () { return false; });
+    });
+    publicRepoWriteQueue = next.catch(function () {});
+    return next;
+  }
+
+  function deletePublicPhotoByUrl(photoUrl) {
+    var fname = extractPublicPhotoFilename(photoUrl);
+    if (!fname) return Promise.resolve(false);
+    return deletePublicPhotoByFilename(fname);
+  }
+
+  function pruneUnusedPublicPhotos(usedFilenamesMap) {
+    if (!cloud.connected) return Promise.resolve(0);
+    var used = usedFilenamesMap || {};
+    var api = "https://api.github.com/repos/" + encodeURIComponent(cloud.owner) + "/" + encodeURIComponent(cloud.publicRepo) + "/contents/photos";
+    return fetch(api, { method: "GET", headers: ghHeaders(cloud.token, false), cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (items) {
+        if (!Array.isArray(items) || !items.length) return 0;
+        var unused = items.filter(function (it) {
+          return it && it.type === "file" && it.name && it.sha && !used[it.name.toLowerCase()];
+        });
+        var deleted = 0;
+        var chain = Promise.resolve();
+        unused.forEach(function (f) {
+          chain = chain.then(function () {
+            var next = publicRepoWriteQueue.then(function () {
+              return deletePublicFileOnce("photos/" + f.name, f.sha, "Clean unused duplicate portrait (" + f.name + ")");
+            });
+            publicRepoWriteQueue = next.catch(function () {});
+            return next.then(function () { deleted++; }).catch(function () {});
+          });
+        });
+        return chain.then(function () { return deleted; });
+      })
+      .catch(function () { return 0; });
+  }
+
   function clearAllPublicPhotos() {
     if (!cloud.connected) return Promise.resolve(0);
     var api = "https://api.github.com/repos/" + encodeURIComponent(cloud.owner) + "/" + encodeURIComponent(cloud.publicRepo) + "/contents/photos";
@@ -617,6 +679,10 @@
     pushPrivateState: pushPrivateState,
     publishLiveWebsite: publishLiveWebsite,
     uploadPublicPhoto: uploadPublicPhoto,
+    extractPublicPhotoFilename: extractPublicPhotoFilename,
+    deletePublicPhotoByFilename: deletePublicPhotoByFilename,
+    deletePublicPhotoByUrl: deletePublicPhotoByUrl,
+    pruneUnusedPublicPhotos: pruneUnusedPublicPhotos,
     clearAllPublicPhotos: clearAllPublicPhotos,
     listPublicPhotos: listPublicPhotos,
     getPublicBaseUrl: getPublicBaseUrl,

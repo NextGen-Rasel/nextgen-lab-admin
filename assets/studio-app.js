@@ -595,6 +595,7 @@
         renderRail();
         if (activeView === "applicants") renderStage();
         pumpApplicantThumbnails();
+        autoHealDuplicateStudentPhotosFromSheet();
         if (forceManual) showToast("Synced " + apps.length + " response(s) from Google Sheet.");
       })
       .catch(function (err) {
@@ -893,10 +894,18 @@
     var refs = parseSelectedStudentRefs();
     if (!refs.length) return;
     recordUndoSnapshot();
+    var oldPhotos = [];
+    refs.forEach(function (r) {
+      if (r.item) {
+        if (r.item.photo) oldPhotos.push(r.item.photo);
+        releaseDeletedMemberToPending(r.item);
+      }
+    });
     removeSelectedStudentRefs(refs);
     clearBulkSelection();
     commitChange();
-    showToast("Removed " + refs.length + " student record(s).", true);
+    oldPhotos.forEach(maybeDeleteUnreferencedPhoto);
+    showToast("Removed " + refs.length + " student(s) (restored to Pending if in Form).", true);
   }
 
   /* ==========================================================================
@@ -1113,10 +1122,15 @@
 
   /* ---------- 6.3 FORM APPLICANTS: LAB HEAD ANALYTICS, DOSSIER & ONBOARDING ---------- */
   function applicantUniqueKey(app) {
-    return (String(app.email || "").toLowerCase().trim() || String(app.name || "").toLowerCase().trim()) + "|" + String(app.studentId || app.rowNumber || "").trim();
+    if (!app) return "";
+    var em = String(app.email || "").toLowerCase().trim();
+    var nm = String(app.name || "").toLowerCase().trim();
+    var sid = String(app.studentId || "").toLowerCase().trim();
+    return (em || nm) + "|" + sid;
   }
 
   function isStudentAlreadyInLab(app) {
+    if (!app) return false;
     var nmLow = String(app.name || "").trim().toLowerCase();
     var emLow = String(app.email || "").trim().toLowerCase();
     for (var i = 0; i < STUDENT_COHORTS.length; i++) {
@@ -1131,9 +1145,171 @@
     return false;
   }
 
+  function isPersonInLabOrAlumni(app) {
+    if (!app) return false;
+    if (isStudentAlreadyInLab(app)) return true;
+    var nmLow = String(app.name || "").trim().toLowerCase();
+    var emLow = String(app.email || "").trim().toLowerCase();
+    var pend = state.pendingAlumni || [];
+    var i, j, p, arr;
+    for (j = 0; j < pend.length; j++) {
+      p = pend[j];
+      if (!p) continue;
+      if (nmLow && String(p.name || "").trim().toLowerCase() === nmLow) return true;
+      if (emLow && String(p.email || "").trim().toLowerCase() === emLow) return true;
+    }
+    for (i = 0; i < ALUMNI_COHORTS.length; i++) {
+      arr = (state.alumni && state.alumni[ALUMNI_COHORTS[i].key]) || [];
+      for (j = 0; j < arr.length; j++) {
+        p = arr[j];
+        if (!p) continue;
+        if (nmLow && String(p.name || "").trim().toLowerCase() === nmLow) return true;
+        if (emLow && String(p.email || "").trim().toLowerCase() === emLow) return true;
+      }
+    }
+    return false;
+  }
+
   function isApplicantImported(app) {
-    var k = applicantUniqueKey(app);
-    return (state.importedApplicants || []).indexOf(k) !== -1 || isStudentAlreadyInLab(app);
+    return isPersonInLabOrAlumni(app);
+  }
+
+  function releaseDeletedMemberToPending(person) {
+    if (!person) return;
+    var nmLow = String(person.name || "").trim().toLowerCase();
+    var emLow = String(person.email || "").trim().toLowerCase();
+    if (Array.isArray(state.importedApplicants)) {
+      state.importedApplicants = state.importedApplicants.filter(function (k) {
+        var prefix = String(k || "").split("|")[0];
+        return !((emLow && prefix === emLow) || (nmLow && prefix === nmLow));
+      });
+    }
+    if (Array.isArray(state.selectedApplicantsHistory)) {
+      state.selectedApplicantsHistory = state.selectedApplicantsHistory.filter(function (h) {
+        if (!h) return false;
+        var hEm = String(h.email || "").trim().toLowerCase();
+        var hNm = String(h.name || "").trim().toLowerCase();
+        return !((emLow && hEm === emLow) || (nmLow && hNm === nmLow));
+      });
+    }
+    if (state.applicantPortraits && typeof state.applicantPortraits === "object") {
+      Object.keys(state.applicantPortraits).forEach(function (k) {
+        var prefix = String(k || "").split("|")[0];
+        if ((emLow && prefix === emLow) || (nmLow && prefix === nmLow)) {
+          delete state.applicantPortraits[k];
+        }
+      });
+    }
+    Object.keys(applicantPhotoOverrides).forEach(function (k) {
+      var prefix = String(k || "").split("|")[0];
+      if ((emLow && prefix === emLow) || (nmLow && prefix === nmLow)) {
+        delete applicantPhotoOverrides[k];
+      }
+    });
+  }
+
+  function photoUrlBelongsToPerson(photoUrl, personName) {
+    var u = String(photoUrl || "").trim();
+    if (!u) return false;
+    if (/^data:image\//i.test(u)) return true;
+    var fname = Cloud.extractPublicPhotoFilename ? Cloud.extractPublicPhotoFilename(u) : "";
+    if (!fname) return true;
+    var expectedSlug = Cropper.slugifyName ? Cropper.slugifyName(personName || "") : "";
+    if (!expectedSlug || expectedSlug === "member" || expectedSlug === "applicant") return true;
+    return fname.toLowerCase().indexOf(expectedSlug.toLowerCase()) === 0;
+  }
+
+  function buildUsedPhotoFilenameMap() {
+    var used = {};
+    function mark(url, ownerName) {
+      if (!url || !Cloud.extractPublicPhotoFilename) return;
+      var fn = Cloud.extractPublicPhotoFilename(url);
+      if (fn) {
+        var key = fn.toLowerCase();
+        used[key] = used[key] ? (used[key] + ", " + ownerName) : (ownerName || "Active Member");
+      }
+    }
+    if (state.labHead && state.labHead.photoUrl) mark(state.labHead.photoUrl, "Lab Head");
+    STUDENT_COHORTS.forEach(function (c) {
+      (state.students[c.key] || []).forEach(function (p) { if (p && p.photo) mark(p.photo, p.name || "Student"); });
+    });
+    (state.pendingAlumni || []).forEach(function (p) { if (p && p.photo) mark(p.photo, p.name || "Pending Alumni"); });
+    ALUMNI_COHORTS.forEach(function (c) {
+      (state.alumni[c.key] || []).forEach(function (p) { if (p && p.photo) mark(p.photo, p.name || "Alumni"); });
+    });
+    return used;
+  }
+
+  function maybeDeleteUnreferencedPhoto(oldPhotoUrl) {
+    var u = String(oldPhotoUrl || "").trim();
+    if (!u || !Cloud.extractPublicPhotoFilename || !Cloud.deletePublicPhotoByFilename) return;
+    var fn = Cloud.extractPublicPhotoFilename(u);
+    if (!fn) return;
+    var usedMap = buildUsedPhotoFilenameMap();
+    if (usedMap[fn.toLowerCase()]) return;
+    if (Cropper.forgetCachedPortrait) Cropper.forgetCachedPortrait(u);
+    Cloud.deletePublicPhotoByFilename(fn);
+  }
+
+  var autoHealRunning = false;
+  function autoHealDuplicateStudentPhotosFromSheet() {
+    if (autoHealRunning || isSampleApplicantsMode || !loadedApplicants.length || !state.googleSheetApiUrl) return;
+    var photoCounts = {};
+    STUDENT_COHORTS.forEach(function (c) {
+      (state.students[c.key] || []).forEach(function (p) {
+        if (p && p.photo) photoCounts[p.photo] = (photoCounts[p.photo] || 0) + 1;
+      });
+    });
+
+    var needsHeal = [];
+    STUDENT_COHORTS.forEach(function (c) {
+      (state.students[c.key] || []).forEach(function (p) {
+        if (!p || !p.name) return;
+        var isDupMismatch = p.photo && photoCounts[p.photo] > 1 && !photoUrlBelongsToPerson(p.photo, p.name);
+        var isEmpty = !p.photo;
+        if (!isDupMismatch && !isEmpty) return;
+        var emLow = String(p.email || "").trim().toLowerCase();
+        var nmLow = String(p.name || "").trim().toLowerCase();
+        var matchApp = loadedApplicants.find(function (a) {
+          if (!a || !a.photoDriveId) return false;
+          return (emLow && String(a.email || "").trim().toLowerCase() === emLow) ||
+                 (nmLow && String(a.name || "").trim().toLowerCase() === nmLow);
+        });
+        if (matchApp) needsHeal.push({ stu: p, app: matchApp });
+      });
+    });
+
+    if (!needsHeal.length) return;
+    autoHealRunning = true;
+    var healedNames = [];
+    var chain = Promise.resolve();
+    needsHeal.forEach(function (pair) {
+      chain = chain.then(function () {
+        return Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, pair.app.photoDriveId, false)
+          .then(function (dataUri) {
+            cacheAndApplyDriveThumb(pair.app.photoDriveId, dataUri, true);
+            return Cropper.autoConvertAndHostPortrait(dataUri, pair.stu.name);
+          })
+          .then(function (res) {
+            if (res && res.url) {
+              var uKey = applicantUniqueKey(pair.app);
+              pair.stu.photo = res.url;
+              applicantPhotoOverrides[uKey] = res.url;
+              if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
+              state.applicantPortraits[uKey] = res.url;
+              healedNames.push(pair.stu.name);
+            }
+          })
+          .catch(function () {});
+      });
+    });
+    chain.then(function () {
+      autoHealRunning = false;
+      if (healedNames.length) {
+        commitChange();
+        showToast("Auto-restored original portrait(s) from Google Form for: " + healedNames.join(", "));
+      }
+    });
   }
 
   function isApplicantArchived(app) {
@@ -1254,14 +1430,15 @@
 
     var missing = [];
     var seen = {};
-    loadedApplicants.forEach(function (a, idx) {
+    loadedApplicants.forEach(function (a) {
       var did = a && a.photoDriveId;
       if (!did || seen[did] || applicantThumbFailedMap[did]) return;
       if (applicantDriveThumbCache[did]) return;
-      if (applicantPhotoOverrides[idx]) return;
       var uKey = applicantUniqueKey(a);
-      if (state.applicantPortraits && state.applicantPortraits[uKey]) return;
-      if (findSavedLabPhotoForApplicant(a)) return;
+      if (applicantPhotoOverrides[uKey] && photoUrlBelongsToPerson(applicantPhotoOverrides[uKey], a.name)) return;
+      if (state.applicantPortraits && state.applicantPortraits[uKey] && photoUrlBelongsToPerson(state.applicantPortraits[uKey], a.name)) return;
+      var savedPh = findSavedLabPhotoForApplicant(a);
+      if (savedPh && photoUrlBelongsToPerson(savedPh, a.name)) return;
       seen[did] = true;
       missing.push(did);
     });
@@ -1334,14 +1511,18 @@
     });
   }
 
-  function getApplicantAvatarSrc(app, idx) {
-    if (applicantPhotoOverrides[idx]) return resolveAvatarPreviewSrc(applicantPhotoOverrides[idx]);
+  function getApplicantAvatarSrc(app) {
     var uKey = applicantUniqueKey(app);
-    if (state.applicantPortraits && state.applicantPortraits[uKey]) {
+    if (applicantPhotoOverrides[uKey] && photoUrlBelongsToPerson(applicantPhotoOverrides[uKey], app.name)) {
+      return resolveAvatarPreviewSrc(applicantPhotoOverrides[uKey]);
+    }
+    if (state.applicantPortraits && state.applicantPortraits[uKey] && photoUrlBelongsToPerson(state.applicantPortraits[uKey], app.name)) {
       return resolveAvatarPreviewSrc(state.applicantPortraits[uKey]);
     }
     var savedLabPhoto = findSavedLabPhotoForApplicant(app);
-    if (savedLabPhoto) return resolveAvatarPreviewSrc(savedLabPhoto);
+    if (savedLabPhoto && photoUrlBelongsToPerson(savedLabPhoto, app.name)) {
+      return resolveAvatarPreviewSrc(savedLabPhoto);
+    }
     if (app.photoDriveId && applicantDriveThumbCache[app.photoDriveId]) {
       return applicantDriveThumbCache[app.photoDriveId];
     }
@@ -1404,6 +1585,7 @@
     }
     (state.selectedApplicantsHistory || []).forEach(function (h, hIdx) {
       if (!h || !h.name) return;
+      if (!isPersonInLabOrAlumni(h)) return;
       var k = makeKey(h);
       seen[k] = true;
       var savedPhoto = findSavedLabPhotoForApplicant(h) || h.photo || "";
@@ -1498,7 +1680,7 @@
                 '<td style="text-align:right">' +
                   '<div class="row-actions">' +
                     (stillInSheet && state.googleSheetApiUrl && !isSampleApplicantsMode
-                      ? '<button type="button" class="btn btn-sm" data-act="app-clean-sheet-selected" data-email="' + esc(it.email) + '" data-sid="' + esc(it.studentId) + '" data-name="' + esc(it.name) + '" title="Remove duplicate row from Google Form &amp; Sheet">Clean from Form/Sheet</button>'
+                      ? '<button type="button" class="btn btn-sm" data-act="app-resync-photo" data-email="' + esc(it.email) + '" data-name="' + esc(it.name) + '" title="Re-fetch original portrait from Google Form backup">Re-Sync Form Photo</button>'
                       : "") +
                     '<button type="button" class="btn btn-sm btn-primary" data-nav="students">Current Students &rarr;</button>' +
                   '</div>' +
@@ -1781,7 +1963,7 @@
             var isSel = Boolean(selectedRows[rKey]);
             var imported = isApplicantImported(a);
             var archived = isApplicantArchived(a);
-            var targetCoh = applicantTargetOverrides[idx] || a.suggestedCohort || "ug3";
+            var targetCoh = applicantTargetOverrides[applicantUniqueKey(a)] || a.suggestedCohort || "ug3";
             var avatarSrc = getApplicantAvatarSrc(a, idx);
             var sks = Gen.splitTags(a.cleanedSkills).slice(0, 3);
             var isTop = a.numericCgpa != null && topCgpa > 0 && Math.abs(a.numericCgpa - topCgpa) < 0.0005;
@@ -1828,9 +2010,6 @@
                       : '<button type="button" class="btn btn-sm btn-primary" data-act="app-import-one" data-idx="' + idx + '">Add to Lab</button>') +
                     (!imported
                       ? '<button type="button" class="btn btn-sm" data-act="app-toggle-archive" data-idx="' + idx + '" title="' + (archived ? "Restore to Pending" : "Move to Archived") + '">' + (archived ? "Restore" : "Archive") + '</button>'
-                      : "") +
-                    (archived && state.googleSheetApiUrl && !isSampleApplicantsMode
-                      ? '<button type="button" class="btn btn-sm btn-danger" data-act="app-delete-sheet-one" data-idx="' + idx + '" title="Permanently delete from Google Sheet &amp; Google Form">&#10005;</button>'
                       : "") +
                   '</div>' +
                 '</td>' +
@@ -1933,10 +2112,9 @@
               '<input type="text" autocomplete="off" spellcheck="false" class="inp" placeholder="Leave blank unless set in SECRET_KEY" value="' + esc(state.googleSheetApiKey || "") + '" data-bind="googleSheetApiKey" />' +
             '</div>' +
           '</div>' +
-          '<label class="chk-inline" style="margin-top:10px;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);cursor:pointer">' +
-            '<input type="checkbox" data-bind-bool="autoRemoveApprovedFromSheet"' + (Boolean(state.autoRemoveApprovedFromSheet) ? " checked" : "") + ' />' +
-            '<span><strong>Auto-delete approved students from Google Form &amp; Google Sheet</strong> <span style="color:var(--text-muted)">(OFF during trial to protect real Sheet data; turn ON before delivering to Lab Head)</span></span>' +
-          '</label>' +
+          '<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#ECFDF5;border:1px solid #A7F3D0;font-size:12px;color:#065F46">' +
+            '<strong>&#10003; Permanent Master Backup Protected:</strong> Google Form &amp; Google Sheet responses stay intact forever. Approved students automatically move out of <strong>Pending</strong> into <strong>Selected</strong> (and return to <strong>Pending</strong> if ever removed from Current Students).' +
+          '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
             '<button type="button" class="btn btn-sm btn-primary" data-act="app-fetch-sheet"' + (sheetFetching ? " disabled" : "") + '>' + (sheetFetching ? "Syncing Sheet..." : "Save &amp; Sync Live Sheet") + '</button>' +
             '<button type="button" class="btn btn-sm" data-act="app-upload-csv">Upload Google Form .CSV</button>' +
@@ -2997,7 +3175,8 @@
 
     var imported = isApplicantImported(app);
     var archived = isApplicantArchived(app);
-    var targetCoh = applicantTargetOverrides[idx] || app.suggestedCohort || "ug3";
+    var appUKey = applicantUniqueKey(app);
+    var targetCoh = applicantTargetOverrides[appUKey] || app.suggestedCohort || "ug3";
     var avatarSrc = getApplicantAvatarSrc(app, idx);
 
     var skChips = Gen.splitTags(app.cleanedSkills).map(function (s) {
@@ -3114,14 +3293,14 @@
         var cohSel = $("dos-target-coh");
         if (cohSel) {
           cohSel.addEventListener("change", function () {
-            applicantTargetOverrides[idx] = cohSel.value;
+            applicantTargetOverrides[appUKey] = cohSel.value;
           });
         }
 
         var impBtn = $("dos-btn-import");
         if (impBtn) {
           impBtn.addEventListener("click", function () {
-            if (cohSel) applicantTargetOverrides[idx] = cohSel.value;
+            if (cohSel) applicantTargetOverrides[appUKey] = cohSel.value;
             impBtn.disabled = true;
             impBtn.textContent = "Adding...";
             importApplicantIndices([idx]).then(function () {
@@ -3144,39 +3323,80 @@
   /* ---------- 7.1 STUDENT & ALUMNI & PENDING APPROVAL DRAWER ---------- */
   function openExistingPhotoGalleryModal(onSelectPhoto) {
     openDialog({
-      title: "Choose Existing 240x240 Portrait (photos/)",
+      title: "Manage & Choose 240x240 Portraits (photos/)",
       bodyHtml: '<div id="photo-gal-root"><div class="empty-box">Loading uploaded portraits...</div></div>',
-      footHtml: '<button type="button" class="btn" data-dialog-close="1">Cancel</button>',
+      footHtml: '<button type="button" class="btn" data-dialog-close="1">Close</button>',
       onMount: function () {
         var box = $("photo-gal-root");
-        Cloud.listPublicPhotos().then(function (photos) {
-          if (!photos.length) {
-            box.innerHTML = '<div class="empty-box">No portraits found in photos/ yet.</div>';
-            return;
-          }
-          box.innerHTML =
-            '<div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px">Click any pre-cropped <code>240 &times; 240 px</code> portrait below to assign it immediately:</div>' +
-            '<div class="photo-gallery-grid">' +
-              photos.map(function (p, i) {
-                return (
-                  '<div class="photo-gal-item" data-gal-idx="' + i + '">' +
-                    '<img src="' + esc(p.previewUrl) + '" alt="' + esc(p.filename) + '" loading="lazy" />' +
-                    '<div class="photo-gal-name">' + esc(p.filename) + '</div>' +
-                  '</div>'
-                );
-              }).join("") +
-            '</div>';
-
-          box.addEventListener("click", function (ev) {
-            var card = ev.target.closest("[data-gal-idx]");
-            if (!card) return;
-            var chosen = photos[parseInt(card.getAttribute("data-gal-idx"), 10)];
-            if (chosen) {
-              closeDialog();
-              onSelectPhoto(chosen.cdnUrl);
+        function renderGalleryList() {
+          box.innerHTML = '<div class="empty-box">Loading uploaded portraits...</div>';
+          var usedMap = buildUsedPhotoFilenameMap();
+          Cloud.listPublicPhotos().then(function (photos) {
+            if (!photos.length) {
+              box.innerHTML = '<div class="empty-box">No portraits found in photos/ yet.</div>';
+              return;
             }
+            var unusedCnt = photos.filter(function (p) { return !usedMap[p.filename.toLowerCase()]; }).length;
+            box.innerHTML =
+              '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
+                '<div style="font-size:12.5px;color:var(--text-secondary)">Click any <code>240 &times; 240 px</code> portrait to assign it (' + photos.length + ' total, ' + unusedCnt + ' unused):</div>' +
+                (unusedCnt > 0
+                  ? '<button type="button" class="btn btn-sm btn-danger" id="btn-prune-unused-photos">Clean Unused Duplicates (' + unusedCnt + ')</button>'
+                  : '<span class="badge badge-ok">&#10003; Zero duplicate/unused photos</span>') +
+              '</div>' +
+              '<div class="photo-gallery-grid">' +
+                photos.map(function (p, i) {
+                  var owner = usedMap[p.filename.toLowerCase()];
+                  return (
+                    '<div class="photo-gal-item" data-gal-idx="' + i + '" style="position:relative">' +
+                      (!owner
+                        ? '<button type="button" data-del-photo="' + esc(p.filename) + '" title="Delete unused photo" style="position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:6px;border:1px solid #FECACA;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:800;cursor:pointer;z-index:2">&#10005;</button>'
+                        : "") +
+                      '<img src="' + esc(p.previewUrl) + '" alt="' + esc(p.filename) + '" loading="lazy" />' +
+                      '<div class="photo-gal-name" title="' + esc(p.filename) + '">' + esc(p.filename) + '</div>' +
+                      '<div style="font-size:10.5px;margin-top:2px;font-weight:600;color:' + (owner ? "#0D7A5F" : "#B45309") + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+                        (owner ? ("In use: " + esc(owner)) : "Unused duplicate") +
+                      '</div>' +
+                    '</div>'
+                  );
+                }).join("") +
+              '</div>';
+
+            var pruneBtn = $("btn-prune-unused-photos");
+            if (pruneBtn) {
+              pruneBtn.onclick = function () {
+                pruneBtn.disabled = true;
+                pruneBtn.textContent = "Cleaning...";
+                Cloud.pruneUnusedPublicPhotos(usedMap).then(function (delCnt) {
+                  showToast("Cleaned " + delCnt + " unused duplicate photo(s) from GitHub /photos.");
+                  renderGalleryList();
+                });
+              };
+            }
+
+            box.onclick = function (ev) {
+              var delBtn = ev.target.closest("[data-del-photo]");
+              if (delBtn) {
+                ev.stopPropagation();
+                var fname = delBtn.getAttribute("data-del-photo");
+                delBtn.disabled = true;
+                Cloud.deletePublicPhotoByFilename(fname).then(function () {
+                  showToast("Removed unused photo " + fname + ".");
+                  renderGalleryList();
+                });
+                return;
+              }
+              var card = ev.target.closest("[data-gal-idx]");
+              if (!card) return;
+              var chosen = photos[parseInt(card.getAttribute("data-gal-idx"), 10)];
+              if (chosen) {
+                closeDialog();
+                onSelectPhoto(chosen.cdnUrl);
+              }
+            };
           });
-        });
+        }
+        renderGalleryList();
       }
     });
   }
@@ -3330,6 +3550,7 @@
         }
 
         function launchCropper(existingSrc) {
+          var prevPhoto = person.photo || "";
           var opts = {
             personName: person.name || "member",
             width: 240,
@@ -3337,7 +3558,10 @@
             onComplete: function (finalUrl, info) {
               person.photo = finalUrl;
               commitChange();
-              showToast(info && info.hosted ? "240x240 portrait uploaded to GitHub CDN." : "240x240 portrait embedded.");
+              if (prevPhoto && prevPhoto !== finalUrl) {
+                maybeDeleteUnreferencedPhoto(prevPhoto);
+              }
+              showToast(info && info.hosted ? "240x240 portrait updated (previous file cleaned automatically)." : "240x240 portrait embedded.");
               openPersonSheet(mode, cohortKey, index);
             }
           };
@@ -3352,9 +3576,13 @@
         if (btnPickExisting) {
           btnPickExisting.addEventListener("click", function () {
             openExistingPhotoGalleryModal(function (chosenCdnUrl) {
+              var prevPhoto = person.photo || "";
               person.photo = chosenCdnUrl;
               commitChange();
-              showToast("Assigned existing 240x240 portrait.");
+              if (prevPhoto && prevPhoto !== chosenCdnUrl) {
+                maybeDeleteUnreferencedPhoto(prevPhoto);
+              }
+              showToast("Assigned 240x240 portrait.");
               openPersonSheet(mode, cohortKey, index);
             });
           });
@@ -3365,8 +3593,10 @@
         var btnClearPhoto = $("sheet-btn-clear-photo");
         if (btnClearPhoto) {
           btnClearPhoto.addEventListener("click", function () {
+            var prevPhoto = person.photo || "";
             person.photo = "";
             commitChange();
+            if (prevPhoto) maybeDeleteUnreferencedPhoto(prevPhoto);
             openPersonSheet(mode, cohortKey, index);
           });
         }
@@ -3446,10 +3676,15 @@
           delBtn.addEventListener("click", function () {
             recordUndoSnapshot();
             var nm = person.name || "record";
+            var prevPhoto = person.photo || "";
+            if (isStudent || isPending) {
+              releaseDeletedMemberToPending(person);
+            }
             list.splice(index, 1);
             closeSheet();
             commitChange();
-            showToast("Deleted " + nm + ".", true);
+            if (prevPhoto) maybeDeleteUnreferencedPhoto(prevPhoto);
+            showToast("Deleted " + nm + (isStudent ? " (backup application remains available in Pending)." : "."), true);
           });
         }
       }
@@ -4341,27 +4576,32 @@
   function launchApplicantCropper(aIdx, afterDone) {
     var appObj = loadedApplicants[aIdx];
     if (!appObj) return;
+    var uKey = applicantUniqueKey(appObj);
+    var prevOverride = applicantPhotoOverrides[uKey] || (state.applicantPortraits && state.applicantPortraits[uKey]) || "";
     var cropOpts = {
       personName: appObj.name || "applicant",
       width: 240,
       height: 240,
       onComplete: function (cdnUrl) {
-        applicantPhotoOverrides[aIdx] = cdnUrl;
+        applicantPhotoOverrides[uKey] = cdnUrl;
         if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
-        state.applicantPortraits[applicantUniqueKey(appObj)] = cdnUrl;
+        state.applicantPortraits[uKey] = cdnUrl;
         /* Also update matching student record if already imported */
         var nmLow = String(appObj.name || "").trim().toLowerCase();
         var emLow = String(appObj.email || "").trim().toLowerCase();
+        var replacedPhotos = prevOverride && prevOverride !== cdnUrl ? [prevOverride] : [];
         STUDENT_COHORTS.forEach(function (c) {
           (state.students[c.key] || []).forEach(function (stu) {
             if (!stu) return;
             if ((emLow && String(stu.email || "").trim().toLowerCase() === emLow) ||
                 (nmLow && String(stu.name || "").trim().toLowerCase() === nmLow)) {
+              if (stu.photo && stu.photo !== cdnUrl) replacedPhotos.push(stu.photo);
               stu.photo = cdnUrl;
             }
           });
         });
         commitChange();
+        replacedPhotos.forEach(maybeDeleteUnreferencedPhoto);
         showToast("Applicant 240x240 portrait saved.");
         if (typeof afterDone === "function") afterDone(cdnUrl);
       }
@@ -4388,19 +4628,19 @@
     }
   }
 
-  function resolveAutoPortraitForApplicant(app, idx) {
-    if (applicantPhotoOverrides[idx]) {
-      return Promise.resolve(applicantPhotoOverrides[idx]);
-    }
+  function resolveAutoPortraitForApplicant(app) {
     var uKey = applicantUniqueKey(app);
-    if (state.applicantPortraits && state.applicantPortraits[uKey]) {
+    if (applicantPhotoOverrides[uKey] && photoUrlBelongsToPerson(applicantPhotoOverrides[uKey], app.name)) {
+      return Promise.resolve(applicantPhotoOverrides[uKey]);
+    }
+    if (state.applicantPortraits && state.applicantPortraits[uKey] && photoUrlBelongsToPerson(state.applicantPortraits[uKey], app.name)) {
       return Promise.resolve(state.applicantPortraits[uKey]);
     }
     var fullCached = app.photoDriveId && applicantFullDriveCache[app.photoDriveId];
     var thumbCached = app.photoDriveId && applicantDriveThumbCache[app.photoDriveId];
     if (fullCached) {
       return Cropper.autoConvertAndHostPortrait(fullCached, app.name)
-        .then(function (res) { applicantPhotoOverrides[idx] = res.url; return res.url; })
+        .then(function (res) { applicantPhotoOverrides[uKey] = res.url; return res.url; })
         .catch(function () { return ""; });
     }
     if (app.photoDriveId && state.googleSheetApiUrl) {
@@ -4410,13 +4650,13 @@
           return Cropper.autoConvertAndHostPortrait(dataUri, app.name);
         })
         .then(function (res) {
-          applicantPhotoOverrides[idx] = res.url;
+          applicantPhotoOverrides[uKey] = res.url;
           return res.url;
         })
         .catch(function () {
           if (thumbCached) {
             return Cropper.autoConvertAndHostPortrait(thumbCached, app.name)
-              .then(function (res2) { applicantPhotoOverrides[idx] = res2.url; return res2.url; })
+              .then(function (res2) { applicantPhotoOverrides[uKey] = res2.url; return res2.url; })
               .catch(function () { return ""; });
           }
           return "";
@@ -4424,7 +4664,7 @@
     }
     if (thumbCached) {
       return Cropper.autoConvertAndHostPortrait(thumbCached, app.name)
-        .then(function (res) { applicantPhotoOverrides[idx] = res.url; return res.url; })
+        .then(function (res) { applicantPhotoOverrides[uKey] = res.url; return res.url; })
         .catch(function () { return ""; });
     }
     return Promise.resolve("");
@@ -4434,31 +4674,31 @@
     if (!indices.length) return Promise.resolve(0);
     var validIndices = indices.filter(function (idx) {
       var a = loadedApplicants[idx];
-      return a && !isStudentAlreadyInLab(a);
+      return a && !isPersonInLabOrAlumni(a);
     });
 
     if (!validIndices.length) {
-      showToast("Selected student(s) are already in Current Students.");
+      showToast("Selected student(s) are already in Current Students or Alumni.");
       return Promise.resolve(0);
     }
 
     recordUndoSnapshot();
     var hasDrivePhotos = validIndices.some(function (idx) {
       var a = loadedApplicants[idx];
-      return !applicantPhotoOverrides[idx] && a && a.photoDriveId && state.googleSheetApiUrl;
+      var uKey = applicantUniqueKey(a);
+      return !(applicantPhotoOverrides[uKey] && photoUrlBelongsToPerson(applicantPhotoOverrides[uKey], a.name)) &&
+             a && a.photoDriveId && state.googleSheetApiUrl;
     });
     if (hasDrivePhotos) {
       showToast("Converting Drive portrait(s) to 240x240 & onboarding...");
     }
 
     return Promise.all(validIndices.map(function (idx) {
-      return resolveAutoPortraitForApplicant(loadedApplicants[idx], idx).then(function (photoUrl) {
+      return resolveAutoPortraitForApplicant(loadedApplicants[idx]).then(function (photoUrl) {
         return { idx: idx, photoUrl: photoUrl };
       });
     })).then(function (resolved) {
       var importedCnt = 0;
-      var removedFromSheetQueue = [];
-      var removedIdxMap = {};
       var overrideCoh = (forcedCohort && forcedCohort !== "auto" && state.students[forcedCohort]) ? forcedCohort : "";
       if (!Array.isArray(state.selectedApplicantsHistory)) state.selectedApplicantsHistory = [];
       var todayStr = new Date().toISOString().slice(0, 10);
@@ -4466,8 +4706,9 @@
       resolved.forEach(function (item) {
         var idx = item.idx;
         var a = loadedApplicants[idx];
-        if (!a || isStudentAlreadyInLab(a)) return;
-        var coh = overrideCoh || applicantTargetOverrides[idx] || a.suggestedCohort || "ug3";
+        if (!a || isPersonInLabOrAlumni(a)) return;
+        var uKey = applicantUniqueKey(a);
+        var coh = overrideCoh || applicantTargetOverrides[uKey] || a.suggestedCohort || "ug3";
         if (!state.students[coh]) coh = "ug3";
 
         Gen.splitTags(a.cleanedSkills).forEach(function (sk) {
@@ -4486,7 +4727,6 @@
           scholarUrl: a.scholarUrl || ""
         });
 
-        var uKey = applicantUniqueKey(a);
         if (item.photoUrl) {
           if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
           state.applicantPortraits[uKey] = item.photoUrl;
@@ -4495,7 +4735,7 @@
           state.importedApplicants.push(uKey);
         }
 
-        /* Save permanent selection history in lab-data.json so Selected tab stays complete even after Google Form/Sheet deletion */
+        /* Save permanent selection history in lab-data.json while keeping Google Form & Google Sheet untouched as master backup */
         var emLow = String(a.email || "").trim().toLowerCase();
         var nmLow = String(a.name || "").trim().toLowerCase();
         var alreadyHist = state.selectedApplicantsHistory.some(function (h) {
@@ -4524,29 +4764,12 @@
         /* Remove from archived if previously archived */
         var archPos = (state.archivedApplicants || []).indexOf(uKey);
         if (archPos !== -1) state.archivedApplicants.splice(archPos, 1);
-
-        if (Boolean(state.autoRemoveApprovedFromSheet) && !isSampleApplicantsMode && state.googleSheetApiUrl) {
-          removedFromSheetQueue.push(Cloud.clone(a));
-          removedIdxMap[idx] = true;
-        }
         importedCnt++;
       });
 
-      if (removedFromSheetQueue.length) {
-        loadedApplicants = loadedApplicants.filter(function (_, i) { return !removedIdxMap[i]; });
-        applicantTargetOverrides = {};
-        /* Sequentially delete approved student application(s) from Google Sheet & Google Form */
-        var delChain = Promise.resolve();
-        removedFromSheetQueue.forEach(function (appCopy) {
-          delChain = delChain.then(function () {
-            return Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, appCopy);
-          });
-        });
-      }
-
       clearBulkSelection();
       commitChange();
-      showToast("Added " + importedCnt + " student(s) to Current Students & moved to Selected tab.", true);
+      showToast("Added " + importedCnt + " student(s) to Current Students (Google Sheet backup preserved).", true);
       return importedCnt;
     });
   }
@@ -5084,9 +5307,13 @@
         showToast("Returned " + ret.name + " to Current Students.", true);
       } else if (act === "pa-remove") {
         recordUndoSnapshot();
-        state.pendingAlumni.splice(parseInt(actEl.getAttribute("data-idx"), 10), 1);
+        var remPa = state.pendingAlumni.splice(parseInt(actEl.getAttribute("data-idx"), 10), 1)[0];
+        if (remPa) {
+          releaseDeletedMemberToPending(remPa);
+        }
         commitChange();
-        showToast("Removed from approval queue.", true);
+        if (remPa && remPa.photo) maybeDeleteUnreferencedPhoto(remPa.photo);
+        showToast("Removed from approval queue (restored to Pending if in Form).", true);
       } else if (act === "app-subtab") {
         applicantSubTab = actEl.getAttribute("data-tab");
         clearBulkSelection();
@@ -5235,32 +5462,48 @@
         importApplicantIndices([parseInt(actEl.getAttribute("data-idx"), 10)]);
       } else if (act === "app-toggle-archive") {
         toggleArchiveApplicant(parseInt(actEl.getAttribute("data-idx"), 10));
-      } else if (act === "app-delete-sheet-one") {
-        var delAppIdx = parseInt(actEl.getAttribute("data-idx"), 10);
-        var delAppObj = loadedApplicants[delAppIdx];
-        if (!delAppObj) return;
-        if (!confirm("Permanently remove '" + delAppObj.name + "' from Google Sheet and Google Form?")) return;
-        loadedApplicants.splice(delAppIdx, 1);
-        renderRail();
-        renderStage();
-        Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, delAppObj)
-          .then(function () { showToast("Removed " + delAppObj.name + " from Google Form & Sheet."); });
-      } else if (act === "app-clean-sheet-selected") {
-        var cEm = actEl.getAttribute("data-email") || "";
-        var cSid = actEl.getAttribute("data-sid") || "";
-        var cNm = actEl.getAttribute("data-name") || "";
-        actEl.disabled = true;
-        actEl.textContent = "Cleaning...";
-        loadedApplicants = loadedApplicants.filter(function (la) {
-          var emMatch = cEm && String(la.email || "").trim().toLowerCase() === cEm.trim().toLowerCase();
-          var nmMatch = cNm && String(la.name || "").trim().toLowerCase() === cNm.trim().toLowerCase();
-          return !(emMatch || nmMatch);
+      } else if (act === "app-resync-photo") {
+        var rsEm = (actEl.getAttribute("data-email") || "").trim().toLowerCase();
+        var rsNm = (actEl.getAttribute("data-name") || "").trim().toLowerCase();
+        var rsApp = loadedApplicants.find(function (la) {
+          return (rsEm && String(la.email || "").trim().toLowerCase() === rsEm) ||
+                 (rsNm && String(la.name || "").trim().toLowerCase() === rsNm);
         });
-        renderRail();
-        Imp.removeApplicantFromGoogleSheet(state.googleSheetApiUrl, state.googleSheetApiKey, { email: cEm, studentId: cSid, name: cNm })
-          .then(function () {
-            renderStage();
-            showToast("Cleaned " + cNm + " from Google Form & Sheet.");
+        if (!rsApp || !rsApp.photoDriveId || !state.googleSheetApiUrl) {
+          showToast("Restore Google Sheet Version History first so original Drive photo link is available.");
+          return;
+        }
+        actEl.disabled = true;
+        actEl.textContent = "Syncing...";
+        Imp.fetchGoogleDrivePhotoDataUri(state.googleSheetApiUrl, state.googleSheetApiKey, rsApp.photoDriveId, false)
+          .then(function (dataUri) {
+            cacheAndApplyDriveThumb(rsApp.photoDriveId, dataUri, true);
+            return Cropper.autoConvertAndHostPortrait(dataUri, rsApp.name);
+          })
+          .then(function (res) {
+            var replaced = [];
+            var uKey = applicantUniqueKey(rsApp);
+            applicantPhotoOverrides[uKey] = res.url;
+            if (!state.applicantPortraits || typeof state.applicantPortraits !== "object") state.applicantPortraits = {};
+            state.applicantPortraits[uKey] = res.url;
+            STUDENT_COHORTS.forEach(function (c) {
+              (state.students[c.key] || []).forEach(function (stu) {
+                if (!stu) return;
+                if ((rsEm && String(stu.email || "").trim().toLowerCase() === rsEm) ||
+                    (rsNm && String(stu.name || "").trim().toLowerCase() === rsNm)) {
+                  if (stu.photo && stu.photo !== res.url) replaced.push(stu.photo);
+                  stu.photo = res.url;
+                }
+              });
+            });
+            commitChange();
+            replaced.forEach(maybeDeleteUnreferencedPhoto);
+            showToast("Restored original 240x240 portrait for " + rsApp.name + "!");
+          })
+          .catch(function () {
+            actEl.disabled = false;
+            actEl.textContent = "Re-Sync Form Photo";
+            showToast("Could not fetch portrait from Google Drive.");
           });
       } else if (act === "app-crop-photo") {
         launchApplicantCropper(parseInt(actEl.getAttribute("data-idx"), 10));
@@ -5456,7 +5699,8 @@
       }
 
       if (t.getAttribute("data-act") === "app-target-coh") {
-        applicantTargetOverrides[parseInt(t.getAttribute("data-idx"), 10)] = t.value;
+        var cohApp = loadedApplicants[parseInt(t.getAttribute("data-idx"), 10)];
+        if (cohApp) applicantTargetOverrides[applicantUniqueKey(cohApp)] = t.value;
         return;
       }
     });

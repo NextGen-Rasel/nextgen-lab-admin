@@ -42,6 +42,14 @@
     } catch (e) {}
   }
 
+  function forgetCachedPortrait(cdnUrl) {
+    if (!cdnUrl) return;
+    delete sessionPortraitMap[cdnUrl];
+    try {
+      localStorage.setItem(LOCAL_PORTRAIT_CACHE_KEY, JSON.stringify(sessionPortraitMap));
+    } catch (e) {}
+  }
+
   loadPortraitCache();
 
   var activeImg = null;
@@ -347,11 +355,13 @@
   }
 
   window.NGLCropper = {
+    slugifyName: slugifyName,
     bindCropperEvents: bindCropperEvents,
     openFilePicker: openFilePicker,
     openFromImageSource: openFromImageSource,
     autoConvertAndHostPortrait: autoConvertAndHostPortrait,
     getCachedDataUri: getCachedDataUri,
+    forgetCachedPortrait: forgetCachedPortrait,
     clearCachedPortraits: clearCachedPortraits,
     closeModal: closeModal
   };
